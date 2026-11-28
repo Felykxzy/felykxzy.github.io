@@ -187,3 +187,22 @@ found, note = M.ai_pick(AI(), "sk-or-x", "m1", "хочу магию", "1.20.1", 
 assert found == "Sodium, маг" and note == "ок", (found, note)
 assert M.clean_key('  "Bearer sk-or-abc"\n') == "sk-or-abc"
 print("modpack: размер сборки и ИИ проверены")
+
+# ---- полный каталог по страницам ----
+class Cat(Fake):
+    def json(self, url, headers=None):
+        u = urllib.parse.urlparse(url); q = urllib.parse.parse_qs(u.query)
+        if u.path.endswith("/search") and "modrinth" in url:
+            flat = [x for f in json.loads(q["facets"][0]) for x in f]
+            off, lim = int(q["offset"][0]), int(q["limit"][0])
+            self.last = (flat, q["index"][0], off, lim)
+            n = max(0, min(lim, 120 - off))
+            return {"total_hits": 120, "hits": [{"project_id": "P%d" % (off + i), "title": "Mod %d" % (off + i), "downloads": 5} for i in range(n)]}
+        return super().json(url, headers)
+c = Cat("K")
+bc = M.Builder(c, "1.20.1", "fabric", lambda s: None)
+items, total = bc.catalog_page("", None, 50, 0)
+assert len(items) == 50 and total == 120 and "categories!=library" in c.last[0] and c.last[1] == "downloads"
+items, total = bc.catalog_page("", None, 50, 100, "updated", True)
+assert len(items) == 20 and "categories!=library" not in c.last[0] and c.last[1:] == ("updated", 100, 50)
+print("modpack: каталог по страницам проверен")

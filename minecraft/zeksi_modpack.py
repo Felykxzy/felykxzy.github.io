@@ -207,13 +207,18 @@ class Builder:
         self.seen_ids = set()
 
     # --- Modrinth ---
-    def mr_search(self, query, categories=None, limit=12, offset=0):
-        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + self.loader], ["categories!=library"]]
+    def mr_search_full(self, query, categories=None, limit=12, offset=0, index=None, libs=False):
+        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + self.loader]]
+        if not libs:
+            facets.append(["categories!=library"])
         if categories:
             facets.append(["categories:" + c for c in categories])
         q = urllib.parse.urlencode({"query": query, "facets": json.dumps(facets), "limit": limit, "offset": offset,
-                                    "index": "relevance" if query else "downloads"})
-        return self.net.json(MR + "/search?" + q).get("hits", [])
+                                    "index": index or ("relevance" if query else "downloads")})
+        return self.net.json(MR + "/search?" + q)
+
+    def mr_search(self, query, categories=None, limit=12, offset=0):
+        return self.mr_search_full(query, categories, limit, offset).get("hits", [])
 
     def mr_version(self, pid):
         q = urllib.parse.urlencode({"loaders": json.dumps([self.loader]), "game_versions": json.dumps([self.mc])})
@@ -328,10 +333,15 @@ class Builder:
         if not got:
             self.log("  ничего подходящего для %s %s" % (self.loader, self.mc))
 
+    def catalog_page(self, query="", genre=None, limit=50, offset=0, index=None, libs=False):
+        """Одна страница каталога: (список модов, сколько всего нашлось)."""
+        r = self.mr_search_full(query.strip(), [genre] if genre else None, limit, offset, index, libs)
+        items = [{"id": h["project_id"], "title": h["title"], "downloads": h.get("downloads", 0), "desc": h.get("description", ""), "icon": h.get("icon_url") or ""} for h in r.get("hits", [])]
+        return items, r.get("total_hits", len(items))
+
     def catalog(self, query="", genre=None, limit=40):
-        """Список модов для окна выбора вручную."""
-        hits = self.mr_search(query.strip(), [genre] if genre else None, limit=limit)
-        return [{"id": h["project_id"], "title": h["title"], "downloads": h.get("downloads", 0), "desc": h.get("description", ""), "icon": h.get("icon_url") or ""} for h in hits]
+        """Список модов для окна выбора вручную (первая страница)."""
+        return self.catalog_page(query, genre, limit)[0]
 
     def build(self, wish, manual=None):
         genres, names = parse_wish(wish)
@@ -910,6 +920,15 @@ def gui():
         gv = ttk.Combobox(srow, width=16, values=[x[0] for x in GENRE_LABELS], state="readonly")
         gv.set(GENRE_LABELS[0][0])
         gv.pack(side="left", padx=8)
+        srow2 = tk.Frame(top, bg=BG)
+        srow2.pack(fill="x", padx=16)
+        SORTS = [("Сначала подходящие", None), ("Самые скачиваемые", "downloads"), ("Самые любимые", "follows"), ("Недавно обновлённые", "updated"), ("Самые новые", "newest")]
+        sv = ttk.Combobox(srow2, width=22, values=[x[0] for x in SORTS], state="readonly")
+        sv.set(SORTS[0][0])
+        sv.pack(side="left")
+        libs_v = tk.BooleanVar(value=False)
+        tk.Checkbutton(srow2, text="Показать и библиотеки", variable=libs_v, bg=BG, fg=INK, selectcolor=FIELD, activebackground=BG, activeforeground=INK,
+                       font=(F, 10)).pack(side="left", padx=12)
         info = tk.Label(top, text="", bg=BG, fg=MUT, font=(F, 10))
         lf = tk.Frame(top, bg=CARD, highlightthickness=1, highlightbackground=LINE)
         cv = tk.Canvas(lf, bg=BG, highlightthickness=0)
@@ -923,7 +942,7 @@ def gui():
         cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
         top.bind("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units"))
         SEL = "#352c63"
-        state = {"token": 0, "rows": {}, "sel": set(), "imgs": []}
+        state = {"token": 0, "rows": {}, "sel": set(), "imgs": [], "names": {}, "shown": 0, "total": 0, "loading": False}
         icq = queue.Queue()
 
         def paint(pid):
@@ -938,13 +957,20 @@ def gui():
 
         def toggle(pid):
             state["sel"].symmetric_difference_update({pid})
+            row = state["rows"].get(pid)
+            if row:
+                state["names"][pid] = row["bg"][1].cget("text")
             paint(pid)
+            add_btn.config(text="Добавить выбранные в сборку" + (" (%d)" % len(state["sel"]) if state["sel"] else ""))
 
-        def build_rows(hits):
-            for w in inner.winfo_children():
-                w.destroy()
-            state["rows"], state["sel"] = {}, set()
+        def build_rows(hits, append=False):
+            if not append:
+                for w in inner.winfo_children():
+                    w.destroy()
+                state["rows"] = {}
             for h in hits:
+                if h["id"] in state["rows"]:
+                    continue
                 fr = tk.Frame(inner, bg=CARD, highlightthickness=1, highlightbackground=LINE, cursor="hand2")
                 fr.pack(fill="x", padx=6, pady=3)
                 tile = "#%02x%02x%02x" % (60 + (hash(h["id"]) % 90), 50 + (hash(h["id"][::-1]) % 80), 120 + (hash(h["title"]) % 100))
@@ -964,7 +990,8 @@ def gui():
                 for w in (fr, ic, tx, t1, t2, t3, badge):
                     w.bind("<Button-1>", lambda e, p=h["id"]: toggle(p))
                 paint(h["id"])
-            cv.yview_moveto(0)
+            if not append:
+                cv.yview_moveto(0)
 
         def load_icons(hits, token):
             for h in hits:
@@ -1000,49 +1027,68 @@ def gui():
             except Exception:
                 pass
 
-        def search():
-            info.config(text="Ищу…")
+        def more_state():
+            if state["shown"] < state["total"]:
+                more_btn.pack(anchor="w", padx=16, pady=(0, 6), before=brow2)
+                more_btn.config(text="Показать ещё (%d)" % min(50, state["total"] - state["shown"]))
+            else:
+                more_btn.pack_forget()
+
+        def search(append=False):
+            if state["loading"]:
+                return
+            state["loading"] = True
+            info.config(text="Ищу…" if not append else "Загружаю ещё…")
             state["token"] += 1
             token = state["token"]
             box = {"res": None}
             genre = dict(GENRE_LABELS).get(gv.get())
             qtxt, m_, l_ = qv.get(), mc.get().strip(), ld.get()
+            index, libs, off = dict(SORTS).get(sv.get()), libs_v.get(), (state["shown"] if append else 0)
 
             def job():
                 try:
-                    box["res"] = Builder(Net(), m_, l_, lambda s: None).catalog(qtxt, genre)
+                    box["res"] = Builder(Net(), m_, l_, lambda s: None).catalog_page(qtxt, genre, 50, off, index, libs)
                 except Exception as e:
                     box["res"] = str(e)
             threading.Thread(target=job, daemon=True).start()
 
             def check():
                 if state["token"] != token:
+                    state["loading"] = False
                     return
                 if box["res"] is None:
                     top.after(150, check)
                     return
+                state["loading"] = False
                 if isinstance(box["res"], str):
                     info.config(text="Не получилось загрузить: %s" % box["res"])
                     return
-                hits = box["res"]
-                info.config(text="Найдено: %d. Если пусто, смени версию игры или слова." % len(hits))
-                build_rows(hits)
+                hits, total = box["res"]
+                state["shown"] = (state["shown"] if append else 0) + len(hits)
+                state["total"] = total
+                info.config(text=("Показано %d из %d" % (state["shown"], total)) if hits or append else "Ничего не найдено. Смени версию игры, загрузчик или слова.")
+                build_rows(hits, append)
+                more_state()
                 threading.Thread(target=load_icons, args=(hits, token), daemon=True).start()
             top.after(150, check)
 
         def add():
             for pid in list(state["sel"]):
-                manual[pid] = state["rows"][pid]["bg"][1].cget("text")
+                manual[pid] = state["names"].get(pid) or (state["rows"][pid]["bg"][1].cget("text") if pid in state["rows"] else pid)
             state["sel"].clear()
             refresh_manual()
             for pid in state["rows"]:
                 paint(pid)
-        Btn(srow, "Искать", search).pack(side="left")
+            add_btn.config(text="Добавить выбранные в сборку")
+        Btn(srow, "Искать", lambda: search(False)).pack(side="left")
+        more_btn = Btn(top, "Показать ещё", lambda: search(True))
         info.pack(anchor="w", padx=16)
         lf.pack(fill="both", expand=True, padx=16, pady=8)
         brow2 = tk.Frame(top, bg=BG)
         brow2.pack(fill="x", padx=16, pady=(0, 14))
-        Btn(brow2, "Добавить выбранные в сборку", add, primary=True).pack(side="left")
+        add_btn = Btn(brow2, "Добавить выбранные в сборку", add, primary=True)
+        add_btn.pack(side="left")
         Btn(brow2, "Закрыть", top.destroy).pack(side="left", padx=10)
         qe.bind("<Return>", lambda e: search())
         poll()
