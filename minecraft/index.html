@@ -140,10 +140,11 @@ dialog::backdrop{background:rgba(3,5,12,.75);backdrop-filter:blur(3px)}
 <div style="display:flex;align-items:center;gap:10px"><h2 style="font-size:18px;color:var(--gr)">Каталог модов</h2><button class="btn" id="dclose" type="button" style="margin-left:auto;height:40px">Закрыть</button></div>
 <p class="hint" id="dhint" style="margin:4px 0 0"></p>
 <div class="row" style="margin-top:8px"><input type="search" id="dq" placeholder="Найти мод" style="flex:3 1 160px"><select id="dg" style="flex:2 1 120px"></select><button class="btn" id="ds" type="button" style="flex:0 0 auto;height:44px">Искать</button></div>
+<div class="row" style="margin-top:8px"><select id="dsort" aria-label="Сортировка"><option value="">Сначала подходящие</option><option value="downloads">Самые скачиваемые</option><option value="follows">Самые любимые</option><option value="updated">Недавно обновлённые</option><option value="newest">Самые новые</option></select><label class="chk" style="margin:0;flex:1 1 150px"><input type="checkbox" id="dlib"> Показать и библиотеки</label></div>
 <div class="note" id="dinfo"></div>
-<div class="list"><div class="mods" id="dlist"></div></div>
+<div class="list"><div class="mods" id="dlist"></div><button class="btn" id="dmore" type="button" hidden style="width:100%;margin:12px 0 4px">Показать ещё</button></div>
 <div class="dfoot"><button class="btn go" id="dadd" type="button">Добавить выбранные</button></div>
 </div></dialog>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

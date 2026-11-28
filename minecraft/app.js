@@ -60,6 +60,13 @@
     if (genre) facets.push(["categories:" + genre]);
     return api(MR + "/search?query=" + encodeURIComponent(query || "") + "&facets=" + encodeURIComponent(JSON.stringify(facets)) + "&limit=" + (limit || 12) + (offset ? "&offset=" + offset : "") + "&index=" + (query ? "relevance" : "downloads")).then(function (r) { return r.hits || []; });
   }
+  // поиск для каталога: страницы, сортировка, библиотеки; возвращает {hits, total}
+  function searchPage(ctx, query, genre, limit, offset, index, libs) {
+    var facets = [["project_type:mod"], ["versions:" + ctx.mc], catOf(ctx.loader).map(function (l) { return "categories:" + l; })];
+    if (!libs) facets.push(["categories!=library"]);
+    if (genre) facets.push(["categories:" + genre]);
+    return api(MR + "/search?query=" + encodeURIComponent(query || "") + "&facets=" + encodeURIComponent(JSON.stringify(facets)) + "&limit=" + limit + "&offset=" + (offset || 0) + "&index=" + (index || (query ? "relevance" : "downloads"))).then(function (r) { return { hits: r.hits || [], total: r.total_hits || 0 }; });
+  }
   function version(ctx, pid) {
     return api(MR + "/project/" + pid + "/version?loaders=" + encodeURIComponent(JSON.stringify(catOf(ctx.loader))) + "&game_versions=" + encodeURIComponent(JSON.stringify([ctx.mc]))).then(function (vs) {
       if (!vs.length) return null;
@@ -305,8 +312,10 @@
     }).catch(function (e) { $("res").innerHTML = '<div class="err">Ошибка: ' + esc(e.message || e) + ". Проверь интернет и попробуй ещё раз.</div>"; }).then(function () { st.running = false; $("go").disabled = false; $("bar").hidden = true; });
   }
 
-  // каталог
-  var cat = { token: 0, hits: [], sel: {} };
+  // каталог: всё, что есть на Modrinth для этой версии и загрузчика, по 50 штук, с кнопкой «Показать ещё»
+  var cat = { token: 0, hits: [], sel: {}, total: 0, more: false };
+  var PAGE = 50;
+  function selCount() { return Object.keys(cat.sel).length; }
   function drawCat() {
     var l = $("dlist"); l.innerHTML = "";
     cat.hits.forEach(function (h) {
@@ -316,15 +325,25 @@
       b.onclick = function () { if (cat.sel[h.project_id]) delete cat.sel[h.project_id]; else cat.sel[h.project_id] = h; drawCat(); };
       l.appendChild(b);
     });
+    $("dmore").hidden = !cat.more;
+    $("dmore").textContent = "Показать ещё (" + Math.min(PAGE, cat.total - cat.hits.length) + ")";
+    $("dadd").textContent = selCount() ? "Добавить выбранные (" + selCount() + ")" : "Добавить выбранные";
+    $("dinfo").textContent = cat.total ? "Показано " + cat.hits.length + " из " + num(cat.total) : "";
   }
-  function searchCat() {
+  function loadCat(append) {
     var t = ++cat.token;
-    $("dinfo").textContent = "Ищу…";
-    search({ mc: $("mc").value, loader: $("ld").value }, $("dq").value.trim(), $("dg").value, 40).then(function (hits) {
+    if (!append) { cat.hits = []; $("dinfo").textContent = "Ищу…"; }
+    else $("dmore").disabled = true;
+    searchPage({ mc: $("mc").value, loader: $("ld").value }, $("dq").value.trim(), $("dg").value, PAGE, append ? cat.hits.length : 0, $("dsort").value, $("dlib").checked).then(function (r) {
       if (t !== cat.token) return;
-      cat.hits = hits; cat.sel = {}; $("dinfo").textContent = "Найдено: " + hits.length + (hits.length ? "" : ". Смени версию игры или слова."); drawCat(); $("dlist").parentNode.scrollTop = 0;
-    }).catch(function () { $("dinfo").textContent = "Не получилось загрузить. Проверь интернет."; });
+      var seen = {}; cat.hits.forEach(function (h) { seen[h.project_id] = 1; });
+      r.hits.forEach(function (h) { if (!seen[h.project_id]) cat.hits.push(h); });
+      cat.total = r.total; cat.more = cat.hits.length < r.total && r.hits.length > 0;
+      $("dmore").disabled = false; drawCat();
+      if (!append) { $("dlist").parentNode.scrollTop = 0; if (!r.hits.length) $("dinfo").textContent = "Ничего не найдено. Смени версию игры, загрузчик или слова."; }
+    }).catch(function () { $("dmore").disabled = false; $("dinfo").textContent = "Не получилось загрузить. Проверь интернет."; });
   }
+  function searchCat() { loadCat(false); }
   function init() {
     var cfg = load();
     (cfg.chips || []).forEach(function (k) { st.chips[k] = 1; });
@@ -341,7 +360,7 @@
     $("extra").oninput = save;
     $("catBtn").onclick = function () { $("dhint").textContent = "Моды для Minecraft " + $("mc").value + " и " + $("ld").value + ". Нажимай на карточки, чтобы выбрать, потом «Добавить выбранные»."; $("dlg").showModal(); searchCat(); };
     $("dclose").onclick = function () { $("dlg").close(); };
-    $("ds").onclick = searchCat; $("dq").onkeydown = function (e) { if (e.key === "Enter") searchCat(); }; $("dg").onchange = searchCat;
+    $("ds").onclick = searchCat; $("dq").onkeydown = function (e) { if (e.key === "Enter") searchCat(); }; $("dg").onchange = searchCat; $("dsort").onchange = searchCat; $("dlib").onchange = searchCat; $("dmore").onclick = function () { loadCat(true); };
     $("dadd").onclick = function () { Object.keys(cat.sel).forEach(function (id) { st.manual[id] = { title: cat.sel[id].title, icon: cat.sel[id].icon_url }; }); cat.sel = {}; manualN(); drawCat(); $("dlg").close(); };
   }
   init();
