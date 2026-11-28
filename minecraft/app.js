@@ -8,7 +8,7 @@
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   // ---- жанры и названия ----
-  var CHIPS = [["Оптимизация", "оптимизация"], ["Шейдеры", "шейдеры"], ["Магия", "магия"], ["Техно", "техно"], ["Приключения", "приключения"], ["Мобы", "мобы"], ["Декор", "декор"], ["Еда", "еда"], ["Оружие и броня", "оружие"], ["Хранилища", "хранилища"], ["Миникарта", "миникарта"], ["Транспорт", "транспорт"], ["Выживание", "выживание"], ["Удобства", "утилиты"]];
+  var CHIPS = [["⚡|Оптимизация", "оптимизация"], ["✨|Шейдеры", "шейдеры"], ["🔮|Магия", "магия"], ["⚙️|Техно", "техно"], ["🗺️|Приключения", "приключения"], ["🐷|Мобы", "мобы"], ["🪑|Декор", "декор"], ["🍖|Еда", "еда"], ["⚔️|Оружие и броня", "оружие"], ["📦|Хранилища", "хранилища"], ["🧭|Миникарта", "миникарта"], ["🚂|Транспорт", "транспорт"], ["❤️|Выживание", "выживание"], ["🛠️|Удобства", "утилиты"]];
   var GENRES = [
     ["optimization", ["оптимиз", "фпс", "fps", "лаг", "производитель", "optimiz", "perform", "быстр"]],
     ["magic", ["маг", "колдов", "заклин", "ведьм", "magic", "spell", "wizard"]],
@@ -210,7 +210,7 @@
   function buildChips() {
     var box = $("chips"); box.innerHTML = "";
     CHIPS.forEach(function (c) {
-      var b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = c[0]; b.setAttribute("aria-pressed", !!st.chips[c[1]]);
+      var b = document.createElement("button"); b.type = "button"; b.className = "chip"; var pr = c[0].split("|"); b.innerHTML = '<span class="e">' + pr[0] + "</span>" + esc(pr[1]); b.setAttribute("aria-pressed", !!st.chips[c[1]]);
       b.onclick = function () { if (st.chips[c[1]]) delete st.chips[c[1]]; else st.chips[c[1]] = 1; b.setAttribute("aria-pressed", !!st.chips[c[1]]); save(); };
       box.appendChild(b);
     });
