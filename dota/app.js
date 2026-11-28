@@ -40,9 +40,9 @@
     var r = $("rk"); r.innerHTML = "";
     GROUPS.forEach(function (g) { r.appendChild(chip(g.n, st.grp === g.id, function () { st.grp = g.id; buildChips(); render(); })); });
     var a = $("at"); a.innerHTML = "";
-    ATTR.forEach(function (x) { a.appendChild(chip(x[1], st.attr === x[0], function () { st.attr = x[0]; buildChips(); render(); })); });
+    ATTR.forEach(function (x) { a.appendChild(chip(x[1], st.attr === x[0], function () { st.attr = x[0]; buildChips(); render(); }, x[0])); });
   }
-  function chip(t, on, fn) { var b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = t; b.setAttribute("aria-pressed", on); b.onclick = fn; return b; }
+  function chip(t, on, fn, k) { var b = document.createElement("button"); if (k) b.setAttribute("data-k", k); b.className = "chip"; b.type = "button"; b.textContent = t; b.setAttribute("aria-pressed", on); b.onclick = fn; return b; }
 
   function baseSnap() {
     if (!st.cmp) return null;
@@ -70,7 +70,7 @@
     var ls = $("ls"); ls.innerHTML = "";
     if (!rows.length) { ls.innerHTML = '<p class="note">Ничего не найдено.</p>'; return; }
     rows.forEach(function (r, i) {
-      var b = document.createElement("button"); b.type = "button"; b.className = "h";
+      var b = document.createElement("button"); b.type = "button"; b.className = "h"; b.setAttribute("data-a", r.h.primary_attr || "");
       var dd = r.d === null ? "" : '<span class="d ' + (r.d > 0.05 ? "up" : r.d < -0.05 ? "dn" : "fl") + '">' + (r.d > 0.05 ? "▲ +" : r.d < -0.05 ? "▼ " : "• ") + r.d.toFixed(1).replace(".", ",") + '</span>';
       b.innerHTML = '<img class="ic" loading="lazy" alt="" src="' + CDN + esc(r.h.icon.replace(/\?.*$/, "")) + '"><div><div class="nm">' + esc(r.h.localized_name) + '</div><div class="sub">' + r.p.toLocaleString("ru") + " игр" + (r.low ? " · мало данных" : "") + '</div><div class="bar"><i style="width:' + Math.max(4, Math.min(100, (r.wr - .4) / .2 * 100)) + '%"></i></div></div><div class="wr">' + pct(r.wr) + dd + "</div>";
       b.onclick = function () { openHero(r.h); };
@@ -95,7 +95,7 @@
     var g = GROUPS[0], br = [];
     for (var i = 1; i <= 8; i++) { var p = h[i + "_pick"] || 0; br.push([p, p ? (h[i + "_win"] || 0) / p : 0]); }
     var s = sumGrp(h, g);
-    sh.innerHTML = '<div class="top"><img class="ic" alt="" src="' + CDN + esc(h.icon.replace(/\?.*$/, "")) + '"><div><div class="nm" style="font:700 20px var(--head)">' + esc(h.localized_name) + '</div><div class="sub">' + esc((h.roles || []).join(", ")) + " · винрейт " + pct(s[1] / s[0]) + '</div></div><button class="x" type="button" aria-label="Закрыть" id="cl">×</button></div>' +
+    sh.innerHTML = '<div class="top" data-a="' + esc(h.primary_attr || "") + '"><img class="ic" alt="" src="' + CDN + esc(h.icon.replace(/\?.*$/, "")) + '"><div><div class="nm" style="font-size:24px">' + esc(h.localized_name) + '</div><div class="sub">' + esc((h.roles || []).join(", ")) + " · винрейт " + pct(s[1] / s[0]) + '</div></div><button class="x" type="button" aria-label="Закрыть" id="cl">×</button></div>' +
       "<h3>Винрейт по рангам</h3>" + '<div class="rk">' + br.map(function (x, k) { return "<div>" + (x[0] > 200 ? "<span>" + (x[1] * 100).toFixed(0) + "</span><b style=\"height:" + Math.max(4, Math.min(100, (x[1] - .4) / .2 * 100)) + '%"></b>' : "<span>–</span><b style=\"height:3px;opacity:.3\"></b>") + "<small>" + BR[k].slice(0, 4) + "</small></div>"; }).join("") + "</div>" +
       '<div id="det"><div class="sk" style="margin-top:16px"></div></div>';
     $("cl").onclick = function () { dl.close(); };
