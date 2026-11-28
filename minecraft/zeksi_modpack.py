@@ -103,7 +103,12 @@ class Net:
         h.update(headers or {})
         for attempt in range(4):
             try:
-                return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=40).read()
+                resp = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60)
+                data = resp.read()
+                cl = resp.headers.get("Content-Length")
+                if cl and cl.isdigit() and len(data) != int(cl):
+                    raise urllib.error.URLError("скачалось %d из %d байт" % (len(data), int(cl)))
+                return data
             except urllib.error.HTTPError as e:
                 if e.code == 429 and attempt < 3:
                     time.sleep(2 + attempt * 2)
@@ -126,6 +131,17 @@ class Net:
 
     def bytes(self, url):
         return self._open(url)
+
+    def post_json(self, url, body, headers=None):
+        h = {"User-Agent": UA, "Content-Type": "application/json"}
+        h.update(headers or {})
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=h, method="POST")
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=120).read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError({401: "Ключ OpenRouter не подошёл. Проверь, что скопировал его целиком.",
+                                402: "На ключе OpenRouter нет денег. Пополни баланс или выбери модель с :free.",
+                                429: "Слишком много запросов к ИИ. Подожди минуту."}.get(e.code, "ИИ не ответил (код %s)." % e.code))
 
 
 # ---------- загрузчик и версия ----------
@@ -154,11 +170,36 @@ def release_versions(net):
         return ["1.21.1", "1.20.4", "1.20.1", "1.19.2"]
 
 
+# ---------- проверка скачанного ----------
+def check_bytes(data, m):
+    """(True, "") если файл целый: размер, контрольные суммы и, для .jar, целый zip внутри."""
+    if not data:
+        return False, "пустой файл"
+    if m.get("size") and len(data) != int(m["size"]):
+        return False, "размер %d вместо %d" % (len(data), int(m["size"]))
+    if m.get("sha512") and hashlib.sha512(data).hexdigest() != m["sha512"].lower():
+        return False, "не совпала контрольная сумма (sha512)"
+    if m.get("sha1") and hashlib.sha1(data).hexdigest() != m["sha1"].lower():
+        return False, "не совпала контрольная сумма"
+    if str(m.get("filename", "")).lower().endswith(".jar"):
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+            if z.testzip() is not None or not z.namelist():
+                return False, "файл повреждён (jar не открывается)"
+        except Exception:
+            return False, "файл повреждён (jar не открывается)"
+    return True, ""
+
+
 # ---------- сборка ----------
 class Builder:
-    def __init__(self, net, mc, loader, log=print, per_genre=3, max_total=40, base_opt=True):
+    def __init__(self, net, mc, loader, log=print, per_genre=3, max_total=40, base_opt=True, target=0):
         self.net, self.mc, self.loader = net, mc, loader
-        self.log, self.per_genre, self.max_total, self.base_opt = log, per_genre, max_total, base_opt
+        self.log, self.per_genre, self.base_opt = log, per_genre, base_opt
+        self.target = target                    # желаемое число модов (0 = как получится)
+        self.max_total = max(max_total, target + 40)
+        self.bad = []                           # что не скачалось: [(название, причина)]
+        self.retry_wait = 1.0
         self.mods = []        # то, что скачаем
         self.manual = []      # то, что надо скачать вручную
         self.missing = []     # не найдено нигде
@@ -166,11 +207,11 @@ class Builder:
         self.seen_ids = set()
 
     # --- Modrinth ---
-    def mr_search(self, query, categories=None, limit=12):
+    def mr_search(self, query, categories=None, limit=12, offset=0):
         facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + self.loader], ["categories!=library"]]
         if categories:
             facets.append(["categories:" + c for c in categories])
-        q = urllib.parse.urlencode({"query": query, "facets": json.dumps(facets), "limit": limit,
+        q = urllib.parse.urlencode({"query": query, "facets": json.dumps(facets), "limit": limit, "offset": offset,
                                     "index": "relevance" if query else "downloads"})
         return self.net.json(MR + "/search?" + q).get("hits", [])
 
@@ -195,7 +236,8 @@ class Builder:
             return False
         self.seen_ids.add(key)
         self.seen.add(norm(title))
-        self.mods.append({"title": title, "filename": f["filename"], "url": f["url"], "sha1": (f.get("hashes") or {}).get("sha1"), "src": "Modrinth", "why": why})
+        hs = f.get("hashes") or {}
+        self.mods.append({"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why})
         self.log("  + %s (Modrinth)" % title)
         if depth < 4:
             for d in v.get("dependencies") or []:
@@ -235,7 +277,7 @@ class Builder:
             self.log("  ! %s (CurseForge): скачай вручную" % title)
             return True
         sha1 = next((h["value"] for h in f.get("hashes", []) if h.get("algo") == 1), None)
-        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "src": "CurseForge", "why": why})
+        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why})
         self.log("  + %s (CurseForge)" % title)
         if depth < 3:
             for d in f.get("dependencies") or []:
@@ -308,71 +350,203 @@ class Builder:
             self.add_by_name(n, "ты просил" if n not in BASE_OPT.get(self.loader, []) else "базовая оптимизация")
         for g in genres:
             self.add_genre(g)
+        if self.target:
+            self.top_up(genres)
         return self.mods
 
-    # --- файл сборки ---
-    def write_pack(self, out_dir, name):
+    def top_up(self, chosen):
+        """Добирает самые популярные моды по жанрам, пока не наберётся нужное число."""
+        if len(self.mods) >= self.target:
+            return
+        self.log("Добираю до %d модов самыми популярными…" % self.target)
+        order = list(chosen) + [g for g in ["utility", "optimization", "adventure", "decoration", "technology", "magic", "mobs", "equipment",
+                                            "food", "storage", "worldgen", "transportation", "game-mechanics"] if g not in chosen]
+        idle = 0
+        for page in range(6):
+            before = len(self.mods)
+            for g in order:
+                if len(self.mods) >= self.target:
+                    break
+                try:
+                    hits = self.mr_search("", [g], limit=20, offset=page * 20)
+                except Exception as e:
+                    self.log("  Modrinth не ответил: %s" % e)
+                    continue
+                for h in hits:
+                    if len(self.mods) >= self.target:
+                        break
+                    try:
+                        n = len(self.mods)
+                        self.add_mr(h["project_id"], h["title"], "популярный, жанр «%s»" % g)
+                    except Exception:
+                        pass
+            if len(self.mods) >= self.target:
+                return
+            idle = idle + 1 if len(self.mods) == before else 0
+            if idle >= 2:
+                break
+        self.log("  ! Нашлось только %d модов: для этой версии больше подходящих нет." % len(self.mods))
+
+    # --- скачивание с проверкой ---
+    def _fetch(self, m):
+        """Скачивает мод и проверяет. До 3 попыток. Возвращает (данные, "") или (None, причина)."""
+        err = ""
+        for attempt in range(3):
+            try:
+                data = self.net.bytes(m["url"])
+                ok, err = check_bytes(data, m)
+                if ok:
+                    return data, ""
+            except Exception as e:
+                err = str(e)
+            if attempt < 2:
+                self.log("  повтор (%s)" % err)
+                time.sleep(self.retry_wait * (attempt + 1))
+        return None, err
+
+    @staticmethod
+    def _write_atomic(path, data):
+        """Пишем во временный файл и только потом переименовываем: недокачанного файла под настоящим именем не бывает."""
+        tmp = path + ".part"
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+
+    def _instance_files(self, name, comps_log=True):
         lv = loader_version(self.net, self.mc, self.loader)
         if not lv:
-            self.log("Не удалось узнать версию загрузчика %s. Prism предложит выбрать её сам." % self.loader)
+            self.log("  ! Не удалось узнать версию загрузчика %s. Prism предложит выбрать её сам." % self.loader)
         comps = [{"uid": "net.minecraft", "version": self.mc, "important": True}]
         if lv:
             comps.append({"uid": LOADER_UID[self.loader], "version": lv})
+        cfg = "InstanceType=OneSix\nname=%s\niconKey=default\nOverrideMemory=true\nMaxMemAlloc=4096\nMinMemAlloc=1024\n" % name
+        return cfg, json.dumps({"components": comps, "formatVersion": 1}, indent=2)
+
+    def write_pack(self, out_dir, name):
         safe = re.sub(r'[\\/:*?"<>|]', "", name).strip() or "Моя сборка"
+        cfg, pack = self._instance_files(safe)
         path = os.path.join(out_dir, safe + ".zip")
         ok, bad = 0, []
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("instance.cfg", "InstanceType=OneSix\nname=%s\niconKey=default\nOverrideMemory=true\nMaxMemAlloc=4096\nMinMemAlloc=1024\n" % safe)
-            z.writestr("mmc-pack.json", json.dumps({"components": comps, "formatVersion": 1}, indent=2))
+            z.writestr("instance.cfg", cfg)
+            z.writestr("mmc-pack.json", pack)
             z.writestr(".minecraft/mods/.keep", "")
             for i, m in enumerate(self.mods, 1):
                 self.log("Скачиваю %d/%d: %s" % (i, len(self.mods), m["filename"]))
-                try:
-                    data = self.net.bytes(m["url"])
-                    if m.get("sha1") and hashlib.sha1(data).hexdigest() != m["sha1"].lower():
-                        raise ValueError("не совпала контрольная сумма")
-                    z.writestr(".minecraft/mods/" + m["filename"], data)
-                    ok += 1
-                except Exception as e:
-                    bad.append((m["title"], str(e)))
-                    self.log("  ошибка: %s (%s)" % (m["title"], e))
-            report = self.report(bad)
+                data, err = self._fetch(m)
+                if data is None:
+                    bad.append((m["title"], err))
+                    self.log("  ! ошибка: %s (%s)" % (m["title"], err))
+                    continue
+                z.writestr(".minecraft/mods/" + m["filename"], data)
+                ok += 1
+            self.bad = bad
+            report = self.report(bad, ok)
             z.writestr("ОТЧЁТ.txt", report)
         with io.open(os.path.join(out_dir, safe + " — отчёт.txt"), "w", encoding="utf-8") as f:
             f.write(report)
-        self.log("Готово: %s (модов: %d)" % (path, ok))
+        self._finish(ok, bad, path)
         return path, ok, report
 
     def install_to(self, folder):
-        """Кладёт моды прямо в папку mods выбранного экземпляра (Prism, официальный лаунчер и т.д.)."""
+        """Кладёт моды в папку mods экземпляра. Каждый файл проверяется; битые и недокачанные заменяются."""
         mods_dir, _, _ = detect_instance(folder)
         os.makedirs(mods_dir, exist_ok=True)
+        for f in os.listdir(mods_dir):          # хвосты прошлых неудачных попыток
+            if f.endswith(".part"):
+                try:
+                    os.remove(os.path.join(mods_dir, f))
+                except OSError:
+                    pass
         ok, bad = 0, []
         for i, m in enumerate(self.mods, 1):
             dest = os.path.join(mods_dir, m["filename"])
             if os.path.exists(dest):
-                self.log("Уже есть: %s" % m["filename"])
-                ok += 1
-                continue
+                try:
+                    with open(dest, "rb") as f:
+                        good, why = check_bytes(f.read(), m)
+                except OSError as e:
+                    good, why = False, str(e)
+                if good:
+                    self.log("Уже есть и целый: %s" % m["filename"])
+                    ok += 1
+                    continue
+                self.log("  ! %s был повреждён или недокачан (%s), качаю заново" % (m["filename"], why))
             self.log("Скачиваю %d/%d: %s" % (i, len(self.mods), m["filename"]))
+            data, err = self._fetch(m)
+            if data is None:
+                bad.append((m["title"], err))
+                self.log("  ! ошибка: %s (%s)" % (m["title"], err))
+                continue
             try:
-                data = self.net.bytes(m["url"])
-                if m.get("sha1") and hashlib.sha1(data).hexdigest() != m["sha1"].lower():
-                    raise ValueError("не совпала контрольная сумма")
-                with open(dest, "wb") as f:
-                    f.write(data)
+                self._write_atomic(dest, data)
                 ok += 1
-            except Exception as e:
-                bad.append((m["title"], str(e)))
-                self.log("  ошибка: %s (%s)" % (m["title"], e))
-        report = self.report(bad)
-        with io.open(os.path.join(os.path.dirname(mods_dir.rstrip("/\\")) or folder, "отчёт сборщика модов.txt"), "w", encoding="utf-8") as f:
-            f.write(report)
-        self.log("Готово: моды лежат в %s (модов: %d)" % (mods_dir, ok))
+            except OSError as e:
+                bad.append((m["title"], "не удалось записать файл: %s" % e))
+                self.log("  ! ошибка записи: %s (%s)" % (m["title"], e))
+        # итоговая проверка: перечитываем всё с диска
+        self.log("Проверяю все файлы на диске…")
+        for m in self.mods:
+            if any(b[0] == m["title"] for b in bad):
+                continue
+            dest = os.path.join(mods_dir, m["filename"])
+            try:
+                with open(dest, "rb") as f:
+                    good, why = check_bytes(f.read(), m)
+            except OSError as e:
+                good, why = False, str(e)
+            if not good:
+                ok -= 1
+                bad.append((m["title"], "после проверки: " + why))
+                self.log("  ! %s: %s" % (m["title"], why))
+        self.bad = bad
+        report = self.report(bad, ok)
+        try:
+            with io.open(os.path.join(os.path.dirname(mods_dir.rstrip("/\\")) or folder, "отчёт сборщика модов.txt"), "w", encoding="utf-8") as f:
+                f.write(report)
+        except OSError:
+            pass
+        self._finish(ok, bad, mods_dir)
         return mods_dir, ok, report
 
-    def report(self, bad):
-        L = ["Сборка: Minecraft %s, %s" % (self.mc, self.loader), "", "Моды в сборке:"]
+    def create_instance(self, instances_dir, name):
+        """Создаёт в Prism новый экземпляр (версия игры, загрузчик, моды). Возвращает путь к нему."""
+        safe = re.sub(r'[\\/:*?"<>|]', "", name).strip() or "Моя сборка"
+        path, n = os.path.join(instances_dir, safe), 2
+        while os.path.exists(path):
+            path = os.path.join(instances_dir, "%s (%d)" % (safe, n))
+            n += 1
+        label = os.path.basename(path)
+        cfg, pack = self._instance_files(label)
+        os.makedirs(os.path.join(path, ".minecraft", "mods"))
+        with io.open(os.path.join(path, "instance.cfg"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(cfg)
+        with io.open(os.path.join(path, "mmc-pack.json"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(pack)
+        self.log("Создал сборку «%s» в Prism: %s" % (label, path))
+        self.install_to(path)
+        return path
+
+    def _finish(self, ok, bad, where):
+        total = len(self.mods)
+        if bad:
+            self.log("ВНИМАНИЕ: не скачалось %d из %d модов:" % (len(bad), total))
+            for t, why in bad:
+                self.log("  ! %s: %s" % (t, why))
+            self.log("Остальные %d модов скачаны и проверены, они целые." % ok)
+        else:
+            self.log("Готово: все %d модов скачаны и проверены (%s)" % (ok, where))
+
+    def report(self, bad, ok=None):
+        L = ["Сборка: Minecraft %s, %s" % (self.mc, self.loader), ""]
+        if ok is not None:
+            L += ["Скачано и проверено: %d из %d" % (ok, len(self.mods)), ""]
+        L.append("Моды в сборке:")
         for m in self.mods:
             L.append("  - %s [%s] — %s" % (m["title"], m["src"], m["why"]))
         if self.manual:
@@ -383,6 +557,88 @@ class Builder:
         if bad:
             L += ["", "Не скачалось:"] + ["  - %s: %s" % b for b in bad]
         return "\n".join(L) + "\n"
+
+
+def find_prism():
+    """Ищет Prism Launcher (и родственные) на компьютере. Возвращает [(название, папка instances)]."""
+    home = os.path.expanduser("~")
+    env = os.environ
+    roots = []
+    if os.name == "nt":
+        roots = [env.get("APPDATA", ""), env.get("LOCALAPPDATA", "")]
+    elif sys.platform == "darwin":
+        roots = [os.path.join(home, "Library", "Application Support")]
+    else:
+        roots = [os.path.join(home, ".local", "share"), os.path.join(home, ".var", "app", "org.prismlauncher.PrismLauncher", "data")]
+    homes = []   # (название, папка данных, имя файла настроек)
+    for r in roots:
+        if r:
+            for nm, cfgname in (("PrismLauncher", "prismlauncher.cfg"), ("PolyMC", "polymc.cfg"), ("MultiMC", "multimc.cfg")):
+                homes.append((nm, os.path.join(r, nm), cfgname))
+    # переносная версия: лежит где-то в папке, рядом с ней prismlauncher.cfg
+    extra = [os.path.join(env.get("LOCALAPPDATA", ""), "Programs", "PrismLauncher"), os.path.join(env.get("ProgramFiles", ""), "Prism Launcher"),
+             os.path.join(env.get("ProgramFiles", ""), "PrismLauncher"), "C:\\PrismLauncher", os.path.join(home, "scoop", "apps", "prismlauncher", "current")]
+    for base in (os.path.join(home, "Desktop"), os.path.join(home, "Downloads"), os.path.join(home, "Documents")):
+        try:
+            for d in os.listdir(base):
+                if "prism" in d.lower() or "polymc" in d.lower() or "multimc" in d.lower():
+                    extra.append(os.path.join(base, d))
+                    extra.append(os.path.join(base, d, d))
+        except OSError:
+            pass
+    for e in extra:
+        for cfgname in ("prismlauncher.cfg", "polymc.cfg", "multimc.cfg"):
+            if os.path.exists(os.path.join(e, cfgname)):
+                homes.append((os.path.basename(e) or "Prism", e, cfgname))
+    found, seen = [], set()
+    for nm, d, cfgname in homes:
+        if not os.path.isdir(d):
+            continue
+        inst = "instances"
+        try:
+            with io.open(os.path.join(d, cfgname), encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("InstanceDir="):
+                        inst = line.split("=", 1)[1].strip() or inst
+        except OSError:
+            pass
+        p = inst if os.path.isabs(inst) else os.path.join(d, inst)
+        key = os.path.normcase(os.path.abspath(p))
+        if os.path.isdir(p) and key not in seen:
+            seen.add(key)
+            found.append((nm, p))
+    return found
+
+
+AI_KEYS = [g for g, _ in GENRES]
+
+
+def clean_key(v):
+    v = re.sub(r"[\"'«»“”‘’`]", "", v or "")
+    v = re.sub(r"^\s*bearer\s+", "", v, flags=re.I)
+    return re.sub(r"\s", "", v)
+
+
+def ai_pick(net, key, model, text, mc, loader, want=12):
+    """Просит ИИ (OpenRouter) подобрать моды. Возвращает (строка для поиска, пояснение)."""
+    sysmsg = ("Ты помощник по сборкам модов Minecraft. Игрок описывает, какую сборку хочет. Подбери до %d реально существующих модов для Minecraft %s "
+              "и загрузчика %s. Называй моды точно так, как они называются на Modrinth (например: Sodium, Create, Xaero's Minimap). "
+              "Не придумывай несуществующих. Ответь ТОЛЬКО JSON без пояснений и без markdown: "
+              '{"mods":["название"],"genres":[ключи из списка: %s],"note":"одно короткое предложение по-русски, что получилось"}.') % (want, mc, loader, ", ".join(AI_KEYS))
+    r = net.post_json("https://openrouter.ai/api/v1/chat/completions",
+                      {"model": model, "temperature": 0.3, "max_tokens": 3000,
+                       "messages": [{"role": "system", "content": sysmsg}, {"role": "user", "content": text}]},
+                      {"Authorization": "Bearer " + key, "HTTP-Referer": "https://felykxzy.github.io/minecraft/", "X-Title": "Zeksi modpack builder"})
+    try:
+        t = r["choices"][0]["message"]["content"]
+        o = json.loads(re.search(r"\{.*\}", t, re.S).group(0))
+    except Exception:
+        raise RuntimeError("ИИ ответил не так, как нужно. Попробуй ещё раз или другую модель.")
+    mods = [str(x).strip() for x in (o.get("mods") or []) if str(x).strip() and len(str(x)) < 60 and "," not in str(x)][:want]
+    kws = [dict(GENRES)[g][0] for g in (o.get("genres") or []) if g in AI_KEYS]
+    if not mods and not kws:
+        raise RuntimeError("ИИ ничего не подобрал. Опиши подробнее.")
+    return ", ".join(mods + kws), str(o.get("note") or "")
 
 
 def detect_instance(folder):
@@ -443,6 +699,7 @@ INK, MUT, GREEN, GREEN_H, VIOLET = "#eef2ff", "#9fabcf", "#62d140", "#7cea58", "
 SEL = "#2c5a2a"      # выбранная плитка
 MONO = "Courier New"  # квадратный шрифт для заголовков
 # значки жанров (только знаки из основного набора, чтобы Tk не падал)
+SIZES = [("Свой выбор", 0), ("Средняя (~30 модов)", 30), ("Большая (~80)", 80), ("Огромная (~150)", 150), ("Максимум (~250)", 250)]
 CHIP_ICON = {"Оптимизация": "⚡", "Шейдеры": "✨", "Магия": "✦", "Техно": "⚙", "Приключения": "⚔", "Мобы": "☻", "Декор": "✿", "Еда": "☕", "Оружие и броня": "⚒", "Хранилища": "▣", "Миникарта": "⌖", "Транспорт": "➤", "Выживание": "❤", "Удобства": "✚"}
 CHIPS = [("Оптимизация", "оптимизация"), ("Шейдеры", "шейдеры"), ("Магия", "магия"), ("Техно", "техно"), ("Приключения", "приключения"),
          ("Мобы", "мобы"), ("Декор", "декор"), ("Еда", "еда"), ("Оружие и броня", "оружие"), ("Хранилища", "хранилища"),
@@ -478,8 +735,8 @@ def gui():
     root = tk.Tk()
     root.title("Сборщик модов")
     root.configure(bg=BG)
-    root.geometry("780x900")
-    root.minsize(720, 800)
+    root.geometry("800x860")
+    root.minsize(740, 680)
     F = "Segoe UI"
     q = queue.Queue()
 
@@ -562,8 +819,45 @@ def gui():
     hero.bind("<Configure>", draw_hero)
     draw_hero()
 
+    # нижняя панель (кнопки, полоса, журнал) всегда видна, карточки сверху прокручиваются
+    bottom = tk.Frame(root, bg=BG)
+    bottom.pack(side="bottom", fill="x")
+    holder = tk.Frame(root, bg=BG)
+    holder.pack(fill="both", expand=True)
+    cv0 = tk.Canvas(holder, bg=BG, highlightthickness=0)
+    sb0 = tk.Scrollbar(holder, command=cv0.yview)
+    cv0.configure(yscrollcommand=sb0.set)
+    sb0.pack(side="right", fill="y")
+    cv0.pack(side="left", fill="both", expand=True)
+    page = tk.Frame(cv0, bg=BG)
+    win0 = cv0.create_window((0, 0), window=page, anchor="nw")
+    page.bind("<Configure>", lambda e: cv0.configure(scrollregion=cv0.bbox("all")))
+    cv0.bind("<Configure>", lambda e: cv0.itemconfigure(win0, width=e.width))
+    root.bind("<MouseWheel>", lambda e: cv0.yview_scroll(int(-e.delta / 120) or (-1 if e.delta > 0 else 1), "units"))
+    root.bind("<Button-4>", lambda e: cv0.yview_scroll(-1, "units"))
+    root.bind("<Button-5>", lambda e: cv0.yview_scroll(1, "units"))
+
+    # ИИ: описать сборку словами
+    cA = card(page, "✦ Опиши сборку словами (ИИ)", "Напиши, что хочешь, и ИИ подберёт моды. Нужен твой ключ OpenRouter (создаётся бесплатно на openrouter.ai/keys). Не хочешь ИИ: оставь поле пустым и выбирай жанры ниже.")
+    ai_text = tk.Text(cA, height=3, wrap="word", bg=FIELD, fg=INK, insertbackground=GREEN, relief="flat", font=(F, 11), highlightthickness=2,
+                      highlightbackground=LINE, highlightcolor=GREEN, padx=8, pady=6)
+    ai_text.pack(fill="x")
+    ai_text.insert("1.0", cfg.get("ai_text", ""))
+    rA = tk.Frame(cA, bg=CARD)
+    rA.pack(fill="x", pady=(8, 0))
+    ai_key = entry(rA, width=34, show="•")
+    if cfg.get("ai_save"):
+        ai_key.insert(0, cfg.get("ai_key", ""))
+    ai_key.pack(side="left", fill="x", expand=True, ipady=5)
+    ai_model = ttk.Combobox(rA, width=34, values=["openai/gpt-4o-mini", "anthropic/claude-3.5-haiku", "google/gemini-2.0-flash-001", "meta-llama/llama-3.3-70b-instruct:free"])
+    ai_model.set(cfg.get("ai_model", "openai/gpt-4o-mini"))
+    ai_model.pack(side="left", padx=(8, 0))
+    ai_save = tk.BooleanVar(value=cfg.get("ai_save", False))
+    tk.Checkbutton(cA, text="Запомнить ключ на этом компьютере", variable=ai_save, bg=CARD, fg=INK, selectcolor=FIELD,
+                   activebackground=CARD, activeforeground=INK, font=(F, 10)).pack(anchor="w", pady=(6, 0))
+
     # 1. что хочешь
-    c1 = card(root, "1. Что должно быть в сборке", "Нажми на нужные жанры. Если нужен конкретный мод, впиши его название через запятую.")
+    c1 = card(page, "1. Что должно быть в сборке", "Нажми на нужные жанры. Если нужен конкретный мод, впиши его название через запятую.")
     picked = set(cfg.get("chips", []))
     chip_w = {}
     grid = tk.Frame(c1, bg=CARD)
@@ -759,7 +1053,7 @@ def gui():
     Btn(mrow, "Сбросить", clear_manual).pack(side="right")
 
     # 2. игра
-    c2 = card(root, "2. Какая игра", "Версия и загрузчик должны совпадать со сборкой в лаунчере. Для Prism они подставятся сами.")
+    c2 = card(page, "2. Какая игра", "Версия и загрузчик должны совпадать со сборкой в лаунчере. Для Prism они подставятся сами.")
     r2 = tk.Frame(c2, bg=CARD)
     r2.pack(fill="x")
     tk.Label(r2, text="Minecraft", bg=CARD, fg=MUT, font=(F, 10)).pack(side="left")
@@ -774,12 +1068,42 @@ def gui():
     pg = ttk.Spinbox(r2, from_=1, to=10, width=4)
     pg.set(cfg.get("per_genre", 3))
     pg.pack(side="left", padx=6)
+    tk.Label(r2, text="Размер сборки", bg=CARD, fg=MUT, font=(F, 10)).pack(side="left", padx=(10, 0))
+    sz = ttk.Combobox(r2, width=20, values=[x[0] for x in SIZES], state="readonly")
+    sz.set(cfg.get("size", SIZES[0][0]) if cfg.get("size") in [x[0] for x in SIZES] else SIZES[0][0])
+    sz.pack(side="left", padx=6)
     base = tk.BooleanVar(value=cfg.get("base", True))
     tk.Checkbutton(c2, text="Добавить базовую оптимизацию (Sodium, Lithium и похожие)", variable=base, bg=CARD, fg=INK, selectcolor=FIELD,
                    activebackground=CARD, activeforeground=INK, font=(F, 10)).pack(anchor="w", pady=(8, 0))
 
     # 3. куда
-    c3 = card(root, "3. Куда положить", "Prism: правый клик на сборке → «Папка» → скопируй путь. Подойдёт и просто папка mods.")
+    c3 = card(page, "3. Куда добавить", "Программа сама найдёт Prism Launcher и создаст в нём новую сборку с нужной версией игры и модами.")
+    prisms = find_prism()
+    saved_pd = cfg.get("prism_dir", "")
+    prism_dir = tk.StringVar(value=saved_pd if saved_pd and os.path.isdir(saved_pd) else (prisms[0][1] if prisms else ""))
+    rn = tk.Frame(c3, bg=CARD)
+    rn.pack(fill="x")
+    tk.Label(rn, text="Название сборки", bg=CARD, fg=MUT, font=(F, 10)).pack(side="left")
+    name_var = tk.StringVar(value=cfg.get("name", "Моя сборка"))
+    entry(rn, name_var, 30).pack(side="left", padx=8, ipady=4)
+    pr_lbl = tk.Label(c3, text="", bg=CARD, fg=GREEN, font=(F, 10), justify="left", wraplength=700, anchor="w")
+    pr_lbl.pack(fill="x", pady=(8, 0))
+
+    def show_prism():
+        d = prism_dir.get()
+        if d and os.path.isdir(d):
+            pr_lbl.config(text="✔ Prism найден. Новая сборка появится здесь:\n" + d, fg=GREEN)
+        else:
+            pr_lbl.config(text="Prism Launcher не найден автоматически. Нажми «Другая папка» и выбери папку instances, или собери файл .zip.", fg="#ffcf6b")
+    show_prism()
+
+    def pick_prism():
+        d = filedialog.askdirectory(title="Выбери папку instances (внутри папки Prism Launcher)")
+        if d:
+            prism_dir.set(d)
+            show_prism()
+    Btn(c3, "Другая папка…", pick_prism).pack(anchor="w", pady=(6, 0))
+    tk.Label(c3, text="Или положить моды в уже существующую сборку (по желанию):", bg=CARD, fg=MUT, font=(F, 9)).pack(anchor="w", pady=(12, 2))
     r3 = tk.Frame(c3, bg=CARD)
     r3.pack(fill="x")
     inst = tk.StringVar(value=cfg.get("inst", ""))
@@ -803,19 +1127,21 @@ def gui():
     out = cfg.get("out") or (os.path.join(os.path.expanduser("~"), "Desktop") if os.path.isdir(os.path.join(os.path.expanduser("~"), "Desktop")) else os.getcwd())
 
     # кнопки
-    brow = tk.Frame(root, bg=BG)
+    brow = tk.Frame(bottom, bg=BG)
     brow.pack(fill="x", padx=18, pady=(8, 2))
-    btn = Btn(brow, "Положить моды в папку экземпляра", lambda: go("folder"), primary=True)
+    btn = Btn(brow, "СОБРАТЬ И ДОБАВИТЬ В PRISM", lambda: go("prism"), primary=True)
     btn.pack(side="left")
-    btn2 = Btn(brow, "Собрать файл для Prism", lambda: go("zip"))
-    btn2.pack(side="left", padx=10)
-    bar = ttk.Progressbar(root, mode="indeterminate", style="Green.Horizontal.TProgressbar")
+    btn2 = Btn(brow, "Собрать файл .zip", lambda: go("zip"))
+    btn2.pack(side="left", padx=8)
+    btn3 = Btn(brow, "В существующую сборку", lambda: go("folder"))
+    btn3.pack(side="left")
+    bar = ttk.Progressbar(bottom, mode="indeterminate", style="Green.Horizontal.TProgressbar")
     bar.pack(fill="x", padx=18, pady=(8, 0))
 
     # журнал
-    logf = tk.Frame(root, bg=CARD, highlightthickness=3, highlightbackground=LINE)
-    logf.pack(fill="both", expand=True, padx=18, pady=8)
-    log = tk.Text(logf, height=10, state="disabled", wrap="word", bg="#060912", fg=INK, relief="flat", font=("Consolas", 10), padx=10, pady=8)
+    logf = tk.Frame(bottom, bg=CARD, highlightthickness=3, highlightbackground=LINE)
+    logf.pack(fill="x", padx=18, pady=8)
+    log = tk.Text(logf, height=8, state="disabled", wrap="word", bg="#060912", fg=INK, relief="flat", font=("Consolas", 10), padx=10, pady=8)
     log.pack(fill="both", expand=True)
     log.tag_configure("ok", foreground=GREEN)
     log.tag_configure("warn", foreground="#ffcf6b")
@@ -831,9 +1157,18 @@ def gui():
                 if s is None:
                     btn.enable(True)
                     btn2.enable(True)
+                    btn3.enable(True)
                     bar.stop()
                     continue
-                tag = "ok" if s.startswith("  +") or s.startswith("Готово") else "warn" if s.startswith("  !") or s.startswith("  -") or s.startswith("Ошибка") else "head" if s.startswith("Жанр") or s.startswith("Ищу") else ""
+                if isinstance(s, tuple):
+                    if s[0] == "inst":
+                        inst.set(s[1])
+                    elif s[0] == "info":
+                        messagebox.showinfo("Сборщик", s[1])
+                    elif s[0] == "warn":
+                        messagebox.showwarning("Сборщик", s[1])
+                    continue
+                tag = "ok" if s.startswith("  +") or s.startswith("Готово") or s.startswith("Создал") else "warn" if s.startswith("  !") or s.startswith("  -") or s.startswith("Ошибка") or s.startswith("ВНИМАНИЕ") else "head" if s.startswith("Жанр") or s.startswith("Ищу") else ""
                 log.config(state="normal")
                 log.insert("end", s + "\n", tag)
                 log.see("end")
@@ -844,37 +1179,73 @@ def gui():
 
     def work(args):
         try:
-            b = Builder(Net(args["cf_key"]), args["mc"], args["loader"], put, args["per_genre"], base_opt=args["base"])
-            b.build(args["wish"], args["manual"])
+            b = Builder(Net(args["cf_key"]), args["mc"], args["loader"], put, args["per_genre"], base_opt=args["base"], target=args["target"])
+            wish = args["wish"]
+            if args["ai_text"]:
+                put("ИИ подбирает моды…")
+                found, note = ai_pick(Net(), args["ai_key"], args["ai_model"], args["ai_text"], args["mc"], args["loader"], min(60, max(12, args["target"] or 12)))
+                put("ИИ подобрал: " + found)
+                if note:
+                    put(note)
+                wish = ", ".join(x for x in (wish, found) if x)
+            b.build(wish, args["manual"])
             if not b.mods:
                 put("Ничего не нашлось. Попробуй другую версию Minecraft или другие слова.")
+                put(("warn", "Ничего не нашлось для Minecraft %s и %s. Попробуй другую версию игры или другие слова." % (args["mc"], args["loader"])))
+            elif args["mode"] == "prism":
+                path = b.create_instance(args["prism"], args["name"])
+                put("")
+                put(("inst", path))
+                if b.bad:
+                    put(("warn", "Не все моды скачались (%d из %d). Список в журнале. Сборка создана в Prism, целые моды в ней уже лежат.\n\nЧтобы докачать недостающее, нажми «В существующую сборку»: путь уже подставлен." % (len(b.bad), len(b.mods))))
+                else:
+                    put(("info", "Готово! Сборка «%s» создана в Prism, все %d модов скачаны и проверены.\n\nОткрой Prism: она в списке. Если не видно, закрой и открой Prism заново." % (os.path.basename(path), len(b.mods))))
             elif args["mode"] == "folder":
                 b.install_to(args["inst"])
                 put("")
-                put("Запусти игру в лаунчере. У экземпляра должны быть: Minecraft %s и %s." % (args["mc"], args["loader"]))
+                if b.bad:
+                    put(("warn", "Не все моды скачались (%d из %d). Список в журнале. Нажми кнопку ещё раз: целые файлы пропустятся, докачается только недостающее." % (len(b.bad), len(b.mods))))
+                else:
+                    put(("info", "Готово! Все %d модов скачаны и проверены.\nУ сборки в лаунчере должны стоять Minecraft %s и %s." % (len(b.mods), args["mc"], args["loader"])))
             else:
-                path, ok, rep = b.write_pack(args["out"], "Моя сборка")
+                path, ok, rep = b.write_pack(args["out"], args["name"])
                 put("")
                 put("В PRISM: Добавить экземпляр → Импорт → выбери файл «%s»." % os.path.basename(path))
+                if b.bad:
+                    put(("warn", "Не все моды скачались (%d из %d). Список в журнале и в файле отчёта рядом с .zip." % (len(b.bad), len(b.mods))))
         except Exception as e:
             put("Ошибка: %s" % e)
+            put(("warn", "Ошибка: %s" % e))
         put(None)
 
     def go(mode):
         words = ", ".join([k for _, k in CHIPS if k in picked] + [x.strip() for x in extra.get().split(",") if x.strip()])
+        target = dict(SIZES).get(sz.get(), 0)
         a = {"mode": mode, "inst": inst.get().strip(), "wish": words, "mc": mc.get().strip(), "loader": ld.get(),
              "per_genre": int(pg.get() or 3), "base": base.get(), "cf_key": key.get().strip(), "out": out,
-             "manual": list(manual.items())}
-        if not a["wish"] and not a["manual"]:
-            messagebox.showinfo("Сборщик", "Выбери жанры или впиши названия модов.")
+             "manual": list(manual.items()), "target": target, "name": name_var.get().strip() or "Моя сборка", "prism": prism_dir.get().strip(),
+             "ai_text": ai_text.get("1.0", "end").strip(), "ai_key": clean_key(ai_key.get()), "ai_model": ai_model.get().strip() or "openai/gpt-4o-mini"}
+        if not a["mc"]:
+            messagebox.showinfo("Сборщик", "Выбери версию Minecraft.")
+            return
+        if a["ai_text"] and not a["ai_key"]:
+            messagebox.showinfo("Сборщик", "Чтобы ИИ подобрал моды, вставь ключ OpenRouter. Или очисти поле с описанием и выбери жанры.")
+            return
+        if not a["wish"] and not a["manual"] and not a["ai_text"]:
+            messagebox.showinfo("Сборщик", "Выбери жанры, впиши названия модов или опиши сборку словами.")
             return
         if mode == "folder" and not a["inst"]:
-            messagebox.showinfo("Сборщик", "Сначала выбери папку экземпляра в лаунчере.")
+            messagebox.showinfo("Сборщик", "Сначала выбери папку существующей сборки в лаунчере.")
+            return
+        if mode == "prism" and not (a["prism"] and os.path.isdir(a["prism"])):
+            messagebox.showinfo("Сборщик", "Prism Launcher не найден. Нажми «Другая папка» и выбери папку instances, либо нажми «Собрать файл .zip».")
             return
         save_cfg({"chips": sorted(picked), "extra": extra.get(), "mc": a["mc"], "loader": a["loader"], "per_genre": a["per_genre"],
-                  "base": a["base"], "cf_key": a["cf_key"], "inst": a["inst"], "out": out})
+                  "base": a["base"], "cf_key": a["cf_key"], "inst": a["inst"], "out": out, "size": sz.get(), "name": a["name"], "prism_dir": a["prism"],
+                  "ai_text": a["ai_text"], "ai_model": a["ai_model"], "ai_save": ai_save.get(), "ai_key": a["ai_key"] if ai_save.get() else ""})
         btn.enable(False)
         btn2.enable(False)
+        btn3.enable(False)
         bar.start(12)
         log.config(state="normal")
         log.delete("1.0", "end")
@@ -890,9 +1261,15 @@ def main(argv):
         def arg(n, d=""):
             return argv[argv.index(n) + 1] if n in argv else d
         cfg = load_cfg()
-        b = Builder(Net(arg("--key", cfg.get("cf_key", ""))), arg("--mc", "1.20.1"), arg("--loader", "fabric"), print, int(arg("--per", "3")))
+        b = Builder(Net(arg("--key", cfg.get("cf_key", ""))), arg("--mc", "1.20.1"), arg("--loader", "fabric"), print, int(arg("--per", "3")), target=int(arg("--size", "0")))
         b.build(arg("--wish"))
-        if b.mods:
+        if b.mods and "--prism" in argv:
+            found = find_prism()
+            if not found:
+                print("Prism Launcher не найден.")
+                return 1
+            b.create_instance(found[0][1], arg("--name", "Моя сборка"))
+        elif b.mods:
             b.write_pack(arg("--out", "."), arg("--name", "Моя сборка"))
         else:
             print("Ничего не нашлось.")

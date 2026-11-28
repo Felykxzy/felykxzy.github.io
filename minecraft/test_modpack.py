@@ -8,7 +8,12 @@ assert g == ["magic", "optimization"], g
 assert "Iris Shaders" in n and "create" in n and "Xaero's Minimap" in n, n
 assert M.parse_wish("")==([],[])
 
-JAR = {"a": b"jar-sodium", "b": b"jar-fabricapi", "c": b"jar-magic", "d": b"jar-cf"}
+def mkjar(tag):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("fabric.mod.json", json.dumps({"id": tag}))
+    return b.getvalue()
+JAR = {"a": mkjar("sodium"), "b": mkjar("fabricapi"), "c": mkjar("magic"), "d": mkjar("cf")}
 sha = lambda x: hashlib.sha1(x).hexdigest()
 
 class Fake(M.Net):
@@ -75,7 +80,8 @@ with tempfile.TemporaryDirectory() as d:
     b3.build("sodium")
     md, ok, rep = b3.install_to(inst)
     assert sorted(os.listdir(mods)) == ["fabric-api.jar", "sodium.jar"] and ok == 2
-    assert open(os.path.join(mods, "fabric-api.jar"), "rb").read() == b"old"  # чужое не трогаем
+    assert open(os.path.join(mods, "fabric-api.jar"), "rb").read() == JAR["b"]  # битый/недокачанный файл заменён целым
+    assert not b3.bad
 print("modpack: установка в папку проверена")
 
 # каталог и ручной выбор
@@ -95,3 +101,89 @@ assert M.shrink_factor(0) == 1
 cat = M.Builder(Fake("K"), "1.20.1", "fabric", lambda s: None).catalog("", "magic")
 assert "icon" in cat[0]
 print("modpack: иконки проверены")
+
+# ---- надёжность скачивания ----
+class Flaky(Fake):
+    """Первый раз отдаёт обрезанный файл, второй раз целый."""
+    def __init__(self, *a):
+        super().__init__(*a); self.calls = {}
+    def bytes(self, url):
+        n = self.calls[url] = self.calls.get(url, 0) + 1
+        data = JAR[url[-1]]
+        return data[: len(data) // 2] if n == 1 else data
+with tempfile.TemporaryDirectory() as d:
+    mods = os.path.join(d, "inst", ".minecraft", "mods"); os.makedirs(mods)
+    open(os.path.join(mods, "sodium.jar"), "wb").write(JAR["a"][:10])     # недокачанный файл от прошлого раза
+    open(os.path.join(mods, "xyz.jar.part"), "wb").write(b"junk")
+    b5 = M.Builder(Flaky("K"), "1.20.1", "fabric", lambda s: None, base_opt=False); b5.retry_wait = 0
+    b5.build("sodium")
+    md, ok, rep = b5.install_to(os.path.join(d, "inst"))
+    assert ok == 2 and not b5.bad, (ok, b5.bad)
+    assert open(os.path.join(mods, "sodium.jar"), "rb").read() == JAR["a"]
+    assert not [f for f in os.listdir(mods) if f.endswith(".part")]
+    assert "Скачано и проверено: 2 из 2" in rep
+# если файл совсем не скачивается, это честно сообщается
+class Dead(Fake):
+    def bytes(self, url):
+        if url.endswith("b"): raise IOError("обрыв связи")
+        return JAR[url[-1]]
+with tempfile.TemporaryDirectory() as d:
+    logs2 = []
+    b6 = M.Builder(Dead("K"), "1.20.1", "fabric", logs2.append, base_opt=False); b6.retry_wait = 0
+    b6.build("sodium")
+    md, ok, rep = b6.install_to(os.path.join(d, "x"))
+    assert ok == 1 and len(b6.bad) == 1 and b6.bad[0][0] == "Fabric API", b6.bad
+    assert any(l.startswith("ВНИМАНИЕ") for l in logs2) and not any(l.startswith("Готово") for l in logs2)
+    assert "Не скачалось" in rep
+print("modpack: надёжное скачивание проверено")
+
+# ---- создание сборки в Prism ----
+with tempfile.TemporaryDirectory() as d:
+    inst_dir = os.path.join(d, "instances"); os.makedirs(inst_dir)
+    b7 = M.Builder(Fake("K"), "1.20.1", "fabric", lambda s: None, base_opt=False); b7.build("sodium")
+    p1 = b7.create_instance(inst_dir, "Моя сборка")
+    p2 = b7.create_instance(inst_dir, "Моя сборка")
+    assert os.path.basename(p1) == "Моя сборка" and os.path.basename(p2) == "Моя сборка (2)"
+    assert os.path.exists(os.path.join(p1, "instance.cfg")) and "name=Моя сборка" in open(os.path.join(p1, "instance.cfg"), encoding="utf-8").read()
+    pk = json.load(open(os.path.join(p1, "mmc-pack.json"), encoding="utf-8"))
+    assert [c["uid"] for c in pk["components"]] == ["net.minecraft", "net.fabricmc.fabric-loader"] and pk["components"][0]["version"] == "1.20.1"
+    assert sorted(os.listdir(os.path.join(p1, ".minecraft", "mods"))) == ["fabric-api.jar", "sodium.jar"]
+# поиск Prism
+with tempfile.TemporaryDirectory() as h:
+    env = dict(os.environ)
+    try:
+        os.environ["HOME"] = h; os.environ["USERPROFILE"] = h; os.environ["APPDATA"] = os.path.join(h, "AppData", "Roaming"); os.environ["LOCALAPPDATA"] = os.path.join(h, "AppData", "Local")
+        root_dir = os.path.join(h, "AppData", "Roaming") if os.name == "nt" else os.path.join(h, ".local", "share")
+        assert M.find_prism() == []
+        pl = os.path.join(root_dir, "PrismLauncher"); os.makedirs(os.path.join(pl, "instances"))
+        found = M.find_prism()
+        assert found == [("PrismLauncher", os.path.join(pl, "instances"))], found
+        open(os.path.join(pl, "prismlauncher.cfg"), "w").write("[General]\nInstanceDir=" + os.path.join(h, "мои сборки") + "\n")
+        os.makedirs(os.path.join(h, "мои сборки"))
+        assert M.find_prism()[0][1] == os.path.join(h, "мои сборки"), M.find_prism()
+    finally:
+        os.environ.clear(); os.environ.update(env)
+print("modpack: Prism и создание сборки проверены")
+
+# ---- размер сборки и ИИ ----
+class Big(Fake):
+    def json(self, url, headers=None):
+        u = urllib.parse.urlparse(url); q = urllib.parse.parse_qs(u.query)
+        if u.path.endswith("/search") and "modrinth" in url and not q.get("query", [""])[0]:
+            off = int(q.get("offset", ["0"])[0])
+            return {"hits": [{"project_id": "P%d_%d" % (off, i), "title": "Mod %d %d" % (off, i)} for i in range(20)]}
+        if "/project/P" in u.path and u.path.endswith("/version"):
+            pid = u.path.split("/")[-2]
+            return [{"version_type": "release", "files": [{"primary": True, "filename": pid + ".jar", "url": "http://x/a", "hashes": {"sha1": sha(JAR["a"])}}], "dependencies": []}]
+        return super().json(url, headers)
+b8 = M.Builder(Big("K"), "1.20.1", "fabric", lambda s: None, base_opt=False, target=50)
+b8.build("")
+assert len(b8.mods) == 50, len(b8.mods)
+class AI(Fake):
+    def post_json(self, url, body, headers=None):
+        assert "openrouter.ai" in url and headers["Authorization"] == "Bearer sk-or-x" and body["model"] == "m1"
+        return {"choices": [{"message": {"content": "```json\n{\"mods\":[\"Sodium\",\"Bad, name\"],\"genres\":[\"magic\",\"bogus\"],\"note\":\"ок\"}\n```"}}]}
+found, note = M.ai_pick(AI(), "sk-or-x", "m1", "хочу магию", "1.20.1", "fabric")
+assert found == "Sodium, маг" and note == "ок", (found, note)
+assert M.clean_key('  "Bearer sk-or-abc"\n') == "sk-or-abc"
+print("modpack: размер сборки и ИИ проверены")
