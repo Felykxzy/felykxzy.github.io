@@ -438,8 +438,12 @@ def save_cfg(d):
 
 
 # ---------- окно ----------
-BG, CARD, FIELD, LINE = "#120f1f", "#1c1830", "#27223f", "#3b3562"
-INK, MUT, GREEN, GREEN_H, VIOLET = "#f1f0ff", "#a7a3d0", "#5ee68a", "#7bf0a2", "#a77bff"
+BG, CARD, FIELD, LINE = "#0d1220", "#1a2236", "#252f49", "#080b14"
+INK, MUT, GREEN, GREEN_H, VIOLET = "#eef2ff", "#9fabcf", "#62d140", "#7cea58", "#3fe3d3"
+SEL = "#2c5a2a"      # выбранная плитка
+MONO = "Courier New"  # квадратный шрифт для заголовков
+# значки жанров (только знаки из основного набора, чтобы Tk не падал)
+CHIP_ICON = {"Оптимизация": "⚡", "Шейдеры": "✨", "Магия": "✦", "Техно": "⚙", "Приключения": "⚔", "Мобы": "☻", "Декор": "✿", "Еда": "☕", "Оружие и броня": "⚒", "Хранилища": "▣", "Миникарта": "⌖", "Транспорт": "➤", "Выживание": "❤", "Удобства": "✚"}
 CHIPS = [("Оптимизация", "оптимизация"), ("Шейдеры", "шейдеры"), ("Магия", "магия"), ("Техно", "техно"), ("Приключения", "приключения"),
          ("Мобы", "мобы"), ("Декор", "декор"), ("Еда", "еда"), ("Оружие и броня", "оружие"), ("Хранилища", "хранилища"),
          ("Миникарта", "миникарта"), ("Транспорт", "транспорт"), ("Выживание", "выживание"), ("Удобства", "утилиты")]
@@ -474,8 +478,8 @@ def gui():
     root = tk.Tk()
     root.title("Сборщик модов")
     root.configure(bg=BG)
-    root.geometry("780x860")
-    root.minsize(720, 760)
+    root.geometry("780x900")
+    root.minsize(720, 800)
     F = "Segoe UI"
     q = queue.Queue()
 
@@ -487,15 +491,17 @@ def gui():
     st.configure("TCombobox", fieldbackground=FIELD, background=FIELD, foreground=INK, arrowcolor=GREEN, bordercolor=LINE, lightcolor=FIELD, darkcolor=FIELD, padding=6)
     st.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", INK)])
     st.configure("TSpinbox", fieldbackground=FIELD, background=FIELD, foreground=INK, arrowcolor=GREEN, bordercolor=LINE, padding=6)
-    st.configure("Green.Horizontal.TProgressbar", troughcolor=FIELD, background=GREEN, bordercolor=FIELD, lightcolor=GREEN, darkcolor=GREEN)
+    st.configure("Green.Horizontal.TProgressbar", thickness=18, troughcolor="#10162a", background=GREEN, bordercolor=LINE, lightcolor="#8cf05a", darkcolor="#3a9a25")
     root.option_add("*TCombobox*Listbox.background", FIELD)
     root.option_add("*TCombobox*Listbox.foreground", INK)
     root.option_add("*TCombobox*Listbox.selectBackground", VIOLET)
+    root.option_add("*TCombobox*Listbox.selectForeground", "#05302c")
 
     def card(parent, title, hint=""):
-        outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+        outer = tk.Frame(parent, bg=CARD, highlightthickness=3, highlightbackground=LINE)
         outer.pack(fill="x", padx=18, pady=7)
-        tk.Label(outer, text=title, bg=CARD, fg=INK, font=(F, 12, "bold")).pack(anchor="w", padx=14, pady=(10, 0))
+        tk.Frame(outer, bg=GREEN, height=3).pack(fill="x")
+        tk.Label(outer, text=title, bg=CARD, fg=INK, font=(MONO, 12, "bold")).pack(anchor="w", padx=14, pady=(10, 0))
         if hint:
             tk.Label(outer, text=hint, bg=CARD, fg=MUT, font=(F, 9), justify="left", wraplength=700).pack(anchor="w", padx=14)
         inner = tk.Frame(outer, bg=CARD)
@@ -504,28 +510,57 @@ def gui():
 
     def entry(parent, var=None, width=30, show=None):
         return tk.Entry(parent, textvariable=var, width=width, show=show, bg=FIELD, fg=INK, insertbackground=GREEN, relief="flat",
-                        font=(F, 11), highlightthickness=1, highlightbackground=LINE, highlightcolor=GREEN)
+                        font=(F, 11), highlightthickness=2, highlightbackground=LINE, highlightcolor=GREEN)
 
     class Btn(tk.Label):
         def __init__(self, parent, text, cmd, primary=False):
             self.bg = GREEN if primary else FIELD
             self.hv = GREEN_H if primary else LINE
             self.fg = "#07210f" if primary else INK
-            tk.Label.__init__(self, parent, text=text, bg=self.bg, fg=self.fg, font=(F, 11, "bold"), padx=16, pady=10, cursor="hand2")
+            tk.Label.__init__(self, parent, text=text, bg=self.bg, fg=self.fg, font=(F, 11, "bold"), padx=16, pady=10, cursor="hand2",
+                              relief="raised", bd=3, highlightthickness=2, highlightbackground=LINE)
             self.cmd, self.on = cmd, True
             self.bind("<Enter>", lambda e: self.on and self.config(bg=self.hv))
-            self.bind("<Leave>", lambda e: self.config(bg=self.bg if self.on else LINE))
-            self.bind("<Button-1>", lambda e: self.on and self.cmd())
+            self.bind("<Leave>", lambda e: self.config(bg=self.bg if self.on else LINE, relief="raised"))
+            self.bind("<ButtonPress-1>", lambda e: self.on and self.config(relief="sunken"))
+
+            def release(e):
+                self.config(relief="raised")
+                if self.on:
+                    self.cmd()
+            self.bind("<ButtonRelease-1>", release)
 
         def enable(self, v):
             self.on = v
             self.config(bg=self.bg if v else LINE, fg=self.fg if v else MUT, cursor="hand2" if v else "arrow")
 
     # заголовок
-    head = tk.Frame(root, bg=BG)
-    head.pack(fill="x", padx=18, pady=(16, 4))
-    tk.Label(head, text="Сборщик модов", bg=BG, fg=GREEN, font=(F, 22, "bold")).pack(anchor="w")
-    tk.Label(head, text="Выбери, что хочешь в сборке. Программа найдёт моды, скачает их и положит в нужное место.", bg=BG, fg=MUT, font=(F, 10)).pack(anchor="w")
+    # шапка: небо, солнце, облака, трава и земля, как в игре
+    hero = tk.Canvas(root, height=124, bg=BG, highlightthickness=0)
+    hero.pack(fill="x")
+
+    def draw_hero(e=None):
+        w = max(hero.winfo_width(), 780)
+        hero.delete("all")
+        for i, c in enumerate(["#17335f", "#1d417a", "#244f8f", "#2c5c9e", "#3f78b8", "#5f9bd6"]):
+            hero.create_rectangle(0, i * 15, w, i * 15 + 15, fill=c, outline="")
+        hero.create_rectangle(w - 70, 18, w - 36, 52, fill="#ffe27a", outline="#fff3b0", width=3)
+        for x, y in ((w // 3, 26), (w // 2 + 60, 12), (w - 220, 44)):
+            hero.create_rectangle(x, y, x + 44, y + 14, fill="#ffffff", outline="")
+            hero.create_rectangle(x + 10, y - 10, x + 30, y, fill="#ffffff", outline="")
+        hero.create_rectangle(0, 92, w, 104, fill=GREEN, outline="")
+        hero.create_rectangle(0, 104, w, 124, fill="#7b4f2e", outline="")
+        for x in range(0, w, 32):
+            hero.create_rectangle(x, 104, x + 16, 124, fill="#6a4226", outline="")
+        # куб-логотип
+        hero.create_polygon([(48, 22), (76, 36), (48, 50), (20, 36)], fill="#7be05a", outline="#08140a", width=2)
+        hero.create_polygon([(20, 36), (48, 50), (48, 80), (20, 66)], fill="#8a5a34", outline="#08140a", width=2)
+        hero.create_polygon([(76, 36), (48, 50), (48, 80), (76, 66)], fill="#6b4426", outline="#08140a", width=2)
+        hero.create_text(97, 38, text="СБОРЩИК МОДОВ", anchor="w", font=(MONO, 24, "bold"), fill="#0b2a1a")
+        hero.create_text(94, 35, text="СБОРЩИК МОДОВ", anchor="w", font=(MONO, 24, "bold"), fill="#ffffff")
+        hero.create_text(96, 70, text="Выбери, что хочешь. Программа найдёт моды, скачает их и положит куда нужно.", anchor="w", font=(F, 10), fill="#dbe8ff")
+    hero.bind("<Configure>", draw_hero)
+    draw_hero()
 
     # 1. что хочешь
     c1 = card(root, "1. Что должно быть в сборке", "Нажми на нужные жанры. Если нужен конкретный мод, впиши его название через запятую.")
@@ -537,13 +572,14 @@ def gui():
     def paint(key):
         w = chip_w[key]
         on = key in picked
-        w.config(bg=VIOLET if on else FIELD, fg="#10061f" if on else INK)
+        w.config(bg=SEL if on else FIELD, fg="#ffffff" if on else INK, highlightbackground=GREEN if on else LINE)
 
     def toggle(key):
         picked.symmetric_difference_update({key})
         paint(key)
     for i, (label, key) in enumerate(CHIPS):
-        w = tk.Label(grid, text=label, font=(F, 10, "bold"), padx=12, pady=6, cursor="hand2", bg=FIELD, fg=INK)
+        w = tk.Label(grid, text=(CHIP_ICON.get(label, "") + " " + label).strip(), font=(F, 10, "bold"), padx=12, pady=6, cursor="hand2", bg=FIELD, fg=INK,
+                     relief="raised", bd=2, highlightthickness=2, highlightbackground=LINE)
         w.grid(row=i // 5, column=i % 5, padx=3, pady=3, sticky="w")
         w.bind("<Button-1>", lambda e, k=key: toggle(k))
         chip_w[key] = w
@@ -777,9 +813,9 @@ def gui():
     bar.pack(fill="x", padx=18, pady=(8, 0))
 
     # журнал
-    logf = tk.Frame(root, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+    logf = tk.Frame(root, bg=CARD, highlightthickness=3, highlightbackground=LINE)
     logf.pack(fill="both", expand=True, padx=18, pady=8)
-    log = tk.Text(logf, height=10, state="disabled", wrap="word", bg="#0c0a16", fg=INK, relief="flat", font=("Consolas", 10), padx=10, pady=8)
+    log = tk.Text(logf, height=10, state="disabled", wrap="word", bg="#060912", fg=INK, relief="flat", font=("Consolas", 10), padx=10, pady=8)
     log.pack(fill="both", expand=True)
     log.tag_configure("ok", foreground=GREEN)
     log.tag_configure("warn", foreground="#ffcf6b")
