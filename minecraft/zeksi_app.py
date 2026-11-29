@@ -1,0 +1,524 @@
+# -*- coding: utf-8 -*-
+"""Zeksi Launcher: движок приложения. Запускает локальный сервер (только для этого компьютера) и открывает окно
+с красивым интерфейсом из папки launcher-ui. Окно: Edge/Chrome в режиме приложения, если их нет, обычный браузер."""
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import webbrowser
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = getattr(sys, "_MEIPASS", HERE)
+sys.path.insert(0, HERE)
+import mc_core as C
+import zeksi_launcher as ZL
+import zeksi_modpack as P
+
+if sys.stdout is None:                      # exe без консоли
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+
+
+class App:
+    def __init__(self, root=None, net_factory=None, launcher_fetch=None, popen=None):
+        self.root = root or C.default_root()
+        os.makedirs(self.root, exist_ok=True)
+        self.cfg = P.load_cfg()
+        self.lock = threading.RLock()
+        self.seq = 0
+        self.rev = 0
+        self.lines = []
+        self.prog = {"done": 0, "total": 0, "label": ""}
+        self.busy = ""
+        self.games = {}          # имя сборки -> процесс
+        self.gamelog = {}
+        self.cf_cache = {}
+        self.updates = {}
+        self.versions = None
+        self.popen = popen
+        self.net_factory = net_factory or (lambda: P.Net(self.cfg.get("cf_key", "")))
+        self.L = C.Launcher(root=self.root, fetch=launcher_fetch, log=self.log, progress=self.progress)
+        self.I = C.Instances(self.L.inst_dir)
+        self.A = C.Accounts(self.root)
+        self.last_ping = 0.0
+        self.had_ping = False
+        self.ms_wait = None
+
+    # ---- события для окна
+    def log(self, text, kind="info"):
+        with self.lock:
+            self.seq += 1
+            self.lines.append({"id": self.seq, "t": time.strftime("%H:%M:%S"), "text": str(text), "kind": kind})
+            del self.lines[:-400]
+
+    def progress(self, done, total, label):
+        with self.lock:
+            self.prog = {"done": done, "total": total, "label": label}
+
+    def touch(self):
+        with self.lock:
+            self.rev += 1
+
+    def events(self, since):
+        with self.lock:
+            return {"lines": [l for l in self.lines if l["id"] > since], "seq": self.seq, "rev": self.rev, "prog": self.prog,
+                    "busy": self.busy, "running": [n for n, p in self.games.items() if p.poll() is None]}
+
+    # ---- задачи
+    def job(self, label, fn, ok_text=None):
+        with self.lock:
+            if self.busy:
+                raise C.LauncherError("Подожди, сейчас идёт другая задача: %s" % self.busy)
+            self.busy = label
+            self.prog = {"done": 0, "total": 0, "label": label}
+
+        def run():
+            try:
+                r = fn()
+                if ok_text:
+                    self.log(ok_text(r) if callable(ok_text) else ok_text, "ok")
+            except C.LauncherError as e:
+                self.log(str(e), "err")
+            except Exception as e:  # noqa
+                self.log("Что-то пошло не так: %s" % e, "err")
+            finally:
+                with self.lock:
+                    self.busy = ""
+                    self.prog = {"done": 0, "total": 0, "label": ""}
+                self.touch()
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    # ---- состояние
+    def meta(self, name):
+        m = next((i for i in self.I.list() if i["name"] == name), None)
+        if not m:
+            raise C.LauncherError("Такой сборки нет.")
+        return m
+
+    def state(self):
+        insts = []
+        for i in self.I.list():
+            insts.append({"name": i["name"], "mc": i["mc"], "loader": i["loader"], "mem": i.get("mem", 4096), "mods": len(self.I.mods(i["name"])),
+                          "last": i.get("last_played", 0), "created": i.get("created", 0), "running": self.running(i["name"])})
+        s = self.A.data.get("selected", 0)
+        accs = [{"i": n, "name": a["name"], "type": a["type"], "selected": n == s} for n, a in enumerate(self.A.list)]
+        c = self.cfg
+        return {"instances": insts, "accounts": accs, "settings": {"mem": c.get("mem", 4096), "has_cf": bool(c.get("cf_key")), "has_ai": bool(c.get("ai_key")),
+                "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", "")},
+                "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
+                "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
+
+    def running(self, name):
+        p = self.games.get(name)
+        return bool(p and p.poll() is None)
+
+    def release_versions(self):
+        if self.versions is None:
+            self.versions = self.L.release_versions()
+        return self.versions
+
+    def instance(self, name):
+        m = self.meta(name)
+        try:
+            with open(os.path.join(self.I.path(name), "mods-meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+        mods = []
+        for fn in self.I.mods(name):
+            mm = meta.get(fn, {})
+            size = os.path.getsize(os.path.join(self.I.mods_dir(name), fn))
+            mods.append({"file": fn, "title": mm.get("title") or fn[:-4], "src": mm.get("src", ""), "size": size})
+        bdir = os.path.join(self.I.path(name), "backups")
+        backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
+        return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name),
+                "log": self.gamelog.get(name, [])[-300:], "running": self.running(name)}
+
+    # ---- действия
+    def create(self, a):
+        name, mcv, loader = a.get("name", ""), (a.get("mc") or "").strip(), a.get("loader", "fabric")
+        if not mcv:
+            raise C.LauncherError("Выбери версию игры.")
+        if loader not in ("fabric", "quilt", "vanilla"):
+            raise C.LauncherError("Загрузчик: fabric, quilt или без загрузчика.")
+        key = self.cfg.get("ai_key", "") if a.get("ai") else ""
+        if a.get("ai") and not key:
+            raise C.LauncherError("Для ИИ нужен ключ OpenRouter: впиши его в настройках.")
+        size = int(a.get("size") or 0)
+
+        def fn():
+            n, rep = ZL.new_instance(self.I, self.net_factory(), name, mcv, loader, a.get("wish", ""), size, bool(a.get("base", True)),
+                                     self.log, key, self.cfg.get("ai_model", ""))
+            self.cfg.update(mc=mcv, loader=loader)
+            P.save_cfg(self.cfg)
+            return n
+        return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» готова. Нажми «Играть»: игра скачается при первом запуске." % n)
+
+    def play(self, name):
+        if self.running(name):
+            raise C.LauncherError("Эта сборка уже запущена.")
+        self.meta(name)
+        self.gamelog[name] = []
+
+        def on_line(s):
+            g = self.gamelog.setdefault(name, [])
+            g.append(s)
+            del g[:-600]
+
+        def fn():
+            auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
+            proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen)
+            self.games[name] = proc
+            self.I.update(name, last_played=int(time.time()))
+            return name
+        return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n)
+
+    def search(self, q):
+        name = q.get("instance", "")
+        m = self.meta(name)
+        if m["loader"] == "vanilla":
+            raise C.LauncherError("В игре без загрузчика моды не работают. Создай сборку с Fabric или Quilt.")
+        b = P.Builder(self.net_factory(), m["mc"], m["loader"], lambda s: None, base_opt=False)
+        off = int(q.get("offset", 0))
+        text = q.get("q", "").strip()
+        if q.get("source") == "CurseForge":
+            if not b.cf_ok():
+                raise C.LauncherError("Для CurseForge нужен ключ. Впиши его в настройках (как получить, написано в README).")
+            items = []
+            for x in b.cf_search(text, 30):
+                self.cf_cache[str(x["id"])] = x
+                items.append({"id": str(x["id"]), "title": x.get("name", "?"), "downloads": x.get("downloadCount", 0), "desc": x.get("summary", ""),
+                              "icon": (x.get("logo") or {}).get("thumbnailUrl", "")})
+            return {"items": items, "total": len(items)}
+        its, total = b.catalog_page(text, q.get("genre") or None, 30, off, None if text else "downloads")
+        return {"items": its, "total": total}
+
+    def add_mod(self, a):
+        name, src, mid = a.get("instance", ""), a.get("source", "Modrinth"), str(a.get("id", ""))
+        item = self.cf_cache.get(mid) if src == "CurseForge" else {"id": mid, "title": a.get("title", mid)}
+        if item is None:
+            raise C.LauncherError("Обнови поиск и попробуй снова.")
+
+        def fn():
+            return ZL.add_one_mod(self.I, self.net_factory(), name, src, item, self.log)
+        self.meta(name)
+        return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t))
+
+    def remove_mod(self, name, fn):
+        self.I.remove_mod(name, fn)
+        p = os.path.join(self.I.path(name), "mods-meta.json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            d.pop(fn, None)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+        self.touch()
+
+    def check_updates(self, name):
+        m = self.meta(name)
+        try:
+            with open(os.path.join(self.I.path(name), "mods-meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+
+        def fn():
+            b = P.Builder(self.net_factory(), m["mc"], m["loader"], lambda s: None, base_opt=False)
+            out = []
+            have = set(self.I.mods(name))
+            for fn_, mm in meta.items():
+                if fn_ not in have or mm.get("src") != "Modrinth" or not mm.get("pid"):
+                    continue
+                try:
+                    v = b.mr_version(mm["pid"])
+                except Exception:
+                    continue
+                files = (v or {}).get("files") or []
+                f = next((x for x in files if x.get("primary")), files[0] if files else None)
+                if f and f["filename"] != fn_:
+                    out.append({"file": fn_, "title": mm["title"], "pid": mm["pid"], "new": f["filename"]})
+            self.updates[name] = out
+            return out
+        return self.job("Ищу обновления модов", fn, lambda o: ("Можно обновить модов: %d" % len(o)) if o else "Все моды свежие.")
+
+    def apply_updates(self, name):
+        m = self.meta(name)
+        todo = list(self.updates.get(name) or [])
+        if not todo:
+            raise C.LauncherError("Сначала нажми «Проверить обновления».")
+
+        def fn():
+            done = 0
+            for u in todo:
+                b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
+                b.add_mr(u["pid"], u["title"], "обновление")
+                if not b.mods:
+                    continue
+                b.install_to(self.I.game_dir(name))
+                if not b.bad:
+                    ZL.record_meta(self.I, name, b.mods)
+                    if u["file"] not in [x["filename"] for x in b.mods]:
+                        self.remove_mod(name, u["file"])
+                    done += 1
+            self.updates[name] = []
+            return done
+        return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+
+    def backup(self, name):
+        self.meta(name)
+        saves = os.path.join(self.I.game_dir(name), "saves")
+        if not os.path.isdir(saves) or not os.listdir(saves):
+            raise C.LauncherError("В этой сборке ещё нет миров.")
+        bdir = os.path.join(self.I.path(name), "backups")
+        os.makedirs(bdir, exist_ok=True)
+        path = os.path.join(bdir, "миры-%s.zip" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+
+        def fn():
+            with zipfile.ZipFile(path + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+                for r, _, fs in os.walk(saves):
+                    for f in fs:
+                        full = os.path.join(r, f)
+                        z.write(full, os.path.relpath(full, saves))
+            os.replace(path + ".part", path)
+            return os.path.basename(path)
+        return self.job("Копия миров", fn, lambda n: "Копия миров сохранена: %s" % n)
+
+    def open_folder(self, name, sub=""):
+        self.meta(name)
+        d = self.I.game_dir(name) if sub != "backups" else os.path.join(self.I.path(name), "backups")
+        os.makedirs(d, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(d)  # noqa
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", d])
+        except Exception:
+            raise C.LauncherError("Папка: %s" % d)
+
+    def rename_mem(self, a):
+        name = a["name"]
+        self.meta(name)
+        mem = max(1024, min(32768, int(a.get("mem", 4096))))
+        self.I.update(name, mem=mem)
+        self.touch()
+
+    def delete(self, name):
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        self.I.delete(name)
+        self.touch()
+
+    def account(self, a):
+        k = a.get("action")
+        if k == "offline":
+            self.A.add(C.offline_account(a.get("name", "")))
+        elif k == "select":
+            self.A.select(int(a["i"]))
+        elif k == "remove":
+            self.A.remove(int(a["i"]))
+        elif k == "ms":
+            au = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
+            dev = au.start()
+
+            def wait():
+                try:
+                    acc = au.wait(dev)
+                    self.A.add(acc)
+                    self.log("Вошёл как %s" % acc["name"], "ok")
+                except C.LauncherError as e:
+                    self.log(str(e), "err")
+                self.touch()
+            threading.Thread(target=wait, daemon=True).start()
+            try:
+                webbrowser.open(dev.get("verification_uri") or "https://www.microsoft.com/link")
+            except Exception:
+                pass
+            return {"code": dev["user_code"], "uri": dev.get("verification_uri", "")}
+        self.touch()
+        return {}
+
+    def settings(self, a):
+        for k in ("cf_key", "ai_key"):
+            if a.get(k):
+                self.cfg[k] = P.clean_key(a[k])
+            if a.get("clear_" + k):
+                self.cfg.pop(k, None)
+        for k in ("ai_model", "ms_client_id"):
+            if k in a:
+                self.cfg[k] = str(a[k]).strip()
+        if a.get("mem"):
+            self.cfg["mem"] = max(1024, min(32768, int(a["mem"])))
+        P.save_cfg(self.cfg)
+        self.touch()
+
+
+# ======================================================================= сервер
+def make_handler(app, token, port):
+    ui_dir = os.path.join(BASE, "launcher-ui")
+    hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+
+    class H(BaseHTTPRequestHandler):
+        server_version = "Zeksi"
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _ok(self):
+            return self.headers.get("Host", "") in hosts
+
+        def do_GET(self):
+            if not self._ok():
+                return self._send(403, {"error": "host"})
+            u = urllib.parse.urlparse(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            if not u.path.startswith("/api/"):
+                if q.get("t") != token and u.path == "/":
+                    return self._send(403, b"Open the launcher from its own window.", "text/plain; charset=utf-8")
+                rel = "index.html" if u.path == "/" else u.path.lstrip("/")
+                p = os.path.normpath(os.path.join(ui_dir, rel))
+                if not p.startswith(os.path.normpath(ui_dir)) or not os.path.isfile(p):
+                    return self._send(404, b"not found", "text/plain")
+                data = open(p, "rb").read()
+                if rel == "index.html":
+                    data = data.replace(b"__TOKEN__", token.encode())
+                ct = {"html": "text/html; charset=utf-8", "css": "text/css", "js": "text/javascript", "svg": "image/svg+xml", "png": "image/png"}.get(p.rsplit(".", 1)[-1], "application/octet-stream")
+                return self._send(200, data, ct)
+            if self.headers.get("X-Token") != token:
+                return self._send(403, {"error": "token"})
+            try:
+                self._send(200, route_get(app, u.path, q))
+            except C.LauncherError as e:
+                self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa
+                self._send(500, {"error": "Ошибка: %s" % e})
+
+        def do_POST(self):
+            if not self._ok() or self.headers.get("X-Token") != token:
+                return self._send(403, {"error": "token"})
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                a = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+                self._send(200, route_post(app, self.path, a))
+            except C.LauncherError as e:
+                self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa
+                self._send(500, {"error": "Ошибка: %s" % e})
+    return H
+
+
+def route_get(app, path, q):
+    if path == "/api/state":
+        return app.state()
+    if path == "/api/events":
+        return app.events(int(q.get("since", 0)))
+    if path == "/api/versions":
+        return {"versions": app.release_versions()}
+    if path == "/api/instance":
+        return app.instance(q.get("name", ""))
+    if path == "/api/search":
+        return app.search(q)
+    if path == "/api/ping":
+        app.last_ping = time.time()
+        app.had_ping = True
+        return {"ok": True}
+    raise C.LauncherError("Нет такого запроса.")
+
+
+def route_post(app, path, a):
+    r = {
+        "/api/create": lambda: app.create(a),
+        "/api/play": lambda: app.play(a.get("name", "")),
+        "/api/mod/add": lambda: app.add_mod(a),
+        "/api/mod/remove": lambda: app.remove_mod(a["name"], a["file"]) or {"ok": True},
+        "/api/updates/check": lambda: app.check_updates(a["name"]),
+        "/api/updates/apply": lambda: app.apply_updates(a["name"]),
+        "/api/backup": lambda: app.backup(a["name"]),
+        "/api/folder": lambda: app.open_folder(a["name"], a.get("sub", "")) or {"ok": True},
+        "/api/mem": lambda: app.rename_mem(a) or {"ok": True},
+        "/api/delete": lambda: app.delete(a["name"]) or {"ok": True},
+        "/api/account": lambda: app.account(a),
+        "/api/settings": lambda: app.settings(a) or {"ok": True},
+    }.get(path)
+    if not r:
+        raise C.LauncherError("Нет такого действия.")
+    return r()
+
+
+def find_browser():
+    c = []
+    if os.name == "nt":
+        for r in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""), os.environ.get("LOCALAPPDATA", "")):
+            if r:
+                c += [os.path.join(r, "Microsoft", "Edge", "Application", "msedge.exe"), os.path.join(r, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        c += ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    else:
+        c += [shutil.which(x) or "" for x in ("microsoft-edge", "google-chrome", "chromium", "chromium-browser")]
+    return next((p for p in c if p and os.path.isfile(p)), None)
+
+
+def serve(app, open_window=True, port=0):
+    token = secrets.token_urlsafe(24)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), lambda *a, **k: None)
+    port = srv.server_address[1]
+    srv.RequestHandlerClass = make_handler(app, token, port)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/?t=%s" % (port, token)
+    if open_window:
+        br = find_browser()
+        opened = False
+        if br:
+            try:
+                subprocess.Popen([br, "--app=" + url, "--window-size=1320,840", "--user-data-dir=" + os.path.join(app.root, "window"),
+                                  "--no-first-run", "--disable-features=Translate"])
+                opened = True
+            except OSError:
+                pass
+        if not opened:
+            webbrowser.open(url)
+        app.last_ping = time.time()
+        while True:             # закрыли окно: пинги прекратились, выходим
+            time.sleep(2)
+            if app.had_ping and time.time() - app.last_ping > 25:
+                break
+            if not app.had_ping and time.time() - app.last_ping > 90:
+                break
+        srv.shutdown()
+    return srv, url, token
+
+
+def main():
+    if "--selftest" in sys.argv:
+        a = App(root=os.path.join(os.environ.get("TEMP", "/tmp"), "zeksi-selftest"))
+        assert os.path.isfile(os.path.join(BASE, "launcher-ui", "index.html")), "нет launcher-ui"
+        srv, url, token = serve(a, open_window=False)
+        import urllib.request
+        req = urllib.request.Request(url.split("?")[0] + "api/state", headers={"X-Token": token})
+        assert json.loads(urllib.request.urlopen(req, timeout=10).read())["instances"] is not None
+        srv.shutdown()
+        sys.exit(0)
+    serve(App())
+
+
+if __name__ == "__main__":
+    main()

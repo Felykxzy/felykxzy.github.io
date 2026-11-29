@@ -34,6 +34,21 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None):
     return L.launch(inst, acc, gd, meta.get("mem", 4096), on_line, popen)
 
 
+def record_meta(I, name, mods):
+    """Запоминаем, какой файл какому моду принадлежит (для списка и обновлений)."""
+    import json as _j
+    p = os.path.join(I.path(name), "mods-meta.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = _j.load(f)
+    except Exception:
+        d = {}
+    for m in mods:
+        d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", "")}
+    with open(p, "w", encoding="utf-8") as f:
+        _j.dump(d, f, ensure_ascii=False, indent=1)
+
+
 def add_one_mod(I, net, name, source, item, log):
     meta = next((i for i in I.list() if i["name"] == name), None)
     if not meta:
@@ -50,6 +65,8 @@ def add_one_mod(I, net, name, source, item, log):
             raise C.LauncherError("Автор запретил скачивание программами. Ссылка: %s" % b.manual[0]["link"])
         raise C.LauncherError("Для Minecraft %s и %s у этого мода нет версии." % (meta["mc"], meta["loader"]))
     b.install_to(I.game_dir(name))
+    bad = {t for t, _ in b.bad}
+    record_meta(I, name, [m for m in b.mods if m["title"] not in bad])
     if b.bad:
         raise C.LauncherError("Не скачалось: " + "; ".join("%s (%s)" % x for x in b.bad))
     return [m["title"] for m in b.mods]
@@ -69,6 +86,8 @@ def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_
         b.build(wish)
         if b.mods:
             _, _, report = b.install_to(I.game_dir(real))
+            bad = {t for t, _ in b.bad}
+            record_meta(I, real, [m for m in b.mods if m["title"] not in bad])
         else:
             log("Моды не нашлись. Сборка создана пустой, их можно добавить на вкладке «Моды».")
     return real, report

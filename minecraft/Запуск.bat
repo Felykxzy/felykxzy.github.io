@@ -5,10 +5,13 @@ cd /d "%~dp0"
 title Zeksi Launcher
 
 rem ---- 1. Есть ли файлы программы рядом? Чего нет, то скачиваем ----
-for %%F in (zeksi_launcher.py mc_core.py zeksi_modpack.py) do (
+for %%F in (zeksi_app.py zeksi_launcher.py mc_core.py zeksi_modpack.py launcher-ui\index.html) do (
   if not exist "%%F" (
     echo Не нашёл файл %%F, скачиваю его...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Felykxzy/felykxzy.github.io/main/minecraft/%%F' -OutFile '%%F' } catch { exit 1 }"
+    if not exist "launcher-ui" mkdir "launcher-ui"
+    set "U=%%F"
+    set "U=!U:\=/!"
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Felykxzy/felykxzy.github.io/main/minecraft/!U!' -OutFile '%%F' } catch { exit 1 }"
     if errorlevel 1 (
       echo.
       echo Не получилось скачать. Проверь интернет и запусти этот файл ещё раз.
@@ -45,7 +48,7 @@ pause
 exit /b 1
 
 :run
-"%PY%" "%~dp0zeksi_launcher.py"
+"%PY%" "%~dp0zeksi_app.py"
 pause
 exit /b 0
 

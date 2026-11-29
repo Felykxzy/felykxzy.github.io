@@ -258,7 +258,7 @@ class Builder:
         self.seen_ids.add(key)
         self.seen.add(norm(title))
         hs = f.get("hashes") or {}
-        entry = {"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why}
+        entry = {"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why, "pid": pid}
         self.mods.append(entry)
         for d in deps:
             if d.get("dependency_type") == "incompatible" and d.get("project_id"):
@@ -312,7 +312,7 @@ class Builder:
             self.log("  ! %s (CurseForge): скачай вручную" % title)
             return True
         sha1 = next((h["value"] for h in f.get("hashes", []) if h.get("algo") == 1), None)
-        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why})
+        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why, "pid": str(mod["id"])})
         self.log("  + %s (CurseForge)" % title)
         if depth < 3:
             for d in f.get("dependencies") or []:
