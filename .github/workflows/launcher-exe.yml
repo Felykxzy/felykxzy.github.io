@@ -8,6 +8,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    env:
+      PYTHONUTF8: "1"
     defaults:
       run:
         shell: bash
