@@ -228,3 +228,37 @@ assert [m["title"] for m in bi.mods] == ["Aa"], bi.mods          # C убран:
 bq = M.Builder(Inc(""), "1.20.1", "quilt", lambda s: None, base_opt=False)
 assert bq.cats() == ["quilt", "fabric"] and "quilt" in M.LOADER_UID
 print("modpack: несовместимость, зависимости и Quilt проверены")
+
+# запуск игры и обычный лаунчер
+with tempfile.TemporaryDirectory() as td:
+    class V(M.Net):
+        def json(self, url, headers=None):
+            if "meta.fabricmc.net/v2/versions/loader/1.20.1/0.15.11/profile/json" in url:
+                return {"id": "fabric-loader-0.15.11-1.20.1", "inheritsFrom": "1.20.1", "libraries": []}
+            if "meta.fabricmc.net" in url: return [{"version": "0.15.11", "stable": True}]
+            return {}
+    mj = os.path.join(td, "mc"); os.makedirs(mj)
+    with open(os.path.join(mj, "launcher_profiles.json"), "w") as f: json.dump({"profiles": {"old": {"name": "old"}}, "version": 3}, f)
+    bv = M.Builder(V(""), "1.20.1", "fabric", lambda s: None, base_opt=False)
+    bv.mods = []
+    game, pid = bv.create_vanilla("Моя сборка", mojang_dir=mj)
+    assert os.path.isdir(os.path.join(game, "mods")), game
+    assert os.path.exists(os.path.join(mj, "versions", "fabric-loader-0.15.11-1.20.1", "fabric-loader-0.15.11-1.20.1.json"))
+    pf = json.load(open(os.path.join(mj, "launcher_profiles.json")))
+    assert "old" in pf["profiles"] and pf["profiles"][pid]["lastVersionId"] == "fabric-loader-0.15.11-1.20.1" and pf["profiles"][pid]["gameDir"] == game, pf
+    assert os.path.exists(os.path.join(mj, "launcher_profiles.json.zeksi-bak"))
+    try:
+        M.Builder(V(""), "1.20.1", "forge", lambda s: None).create_vanilla("x", mojang_dir=mj); assert 0
+    except RuntimeError as e: assert "Prism" in str(e)
+    # Prism
+    inst = os.path.join(td, "Prism", "instances"); os.makedirs(inst)
+    exe = os.path.join(td, "Prism", "prismlauncher.exe"); open(exe, "w").close()
+    calls = []
+    ok_, msg = M.launch_prism(inst, os.path.join(inst, "Моя сборка"), run=calls.append)
+    assert ok_ and calls == [[exe, "--launch", "Моя сборка"]], calls
+    def boom(cmd): raise FileNotFoundError
+    ok_, msg = M.launch_prism(inst, os.path.join(inst, "Моя сборка"), run=boom, exists=lambda p: False)
+    assert not ok_ and "Prism" in msg
+    ok_, _ = M.launch_mojang(run=lambda c: None); assert ok_
+    ok_, _ = M.launch_mojang(run=boom, exists=lambda p: False); assert not ok_
+print("modpack: запуск игры и обычный лаунчер проверены")

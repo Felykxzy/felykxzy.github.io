@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -573,6 +574,52 @@ class Builder:
         self.install_to(path)
         return path
 
+    def create_vanilla(self, name, mojang_dir=None):
+        """Делает профиль в обычном лаунчере Minecraft (Fabric/Quilt): ставит загрузчик, кладёт моды в отдельную папку.
+        Возвращает (папка игры, id профиля)."""
+        if self.loader not in ("fabric", "quilt"):
+            raise RuntimeError("Для обычного лаунчера сейчас поддерживаются Fabric и Quilt. Для %s выбери Prism." % self.loader)
+        mdir = mojang_dir or find_mojang_dir()
+        lv = loader_version(self.net, self.mc, self.loader)
+        if not lv:
+            raise RuntimeError("Не удалось узнать версию загрузчика %s для Minecraft %s." % (self.loader, self.mc))
+        base = "https://meta.fabricmc.net/v2" if self.loader == "fabric" else "https://meta.quiltmc.org/v3"
+        prof = self.net.json("%s/versions/loader/%s/%s/profile/json" % (base, urllib.parse.quote(self.mc), urllib.parse.quote(lv)))
+        vid = prof.get("id")
+        if not vid or not re.match(r"^[\w.+\-]+$", vid):
+            raise RuntimeError("Загрузчик вернул странный ответ, попробуй позже.")
+        vdir = os.path.join(mdir, "versions", vid)
+        os.makedirs(vdir, exist_ok=True)
+        with io.open(os.path.join(vdir, vid + ".json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(prof, f, indent=2)
+        self.log("Поставил %s %s для Minecraft %s в обычный лаунчер" % (self.loader, lv, self.mc))
+        safe = re.sub(r'[\\/:*?"<>|]', "", name).strip() or "Моя сборка"
+        game = os.path.join(mdir, "zeksi-sborki", safe)
+        n = 2
+        while os.path.exists(game):
+            game = os.path.join(mdir, "zeksi-sborki", "%s (%d)" % (safe, n))
+            n += 1
+        os.makedirs(os.path.join(game, "mods"))
+        pid = "zeksi-" + re.sub(r"[^\w]+", "-", os.path.basename(game), flags=re.U).strip("-").lower()
+        pf = os.path.join(mdir, "launcher_profiles.json")
+        data = {"profiles": {}, "version": 3}
+        if os.path.exists(pf):
+            try:
+                with io.open(pf, encoding="utf-8") as f:
+                    data = json.load(f)
+                if not os.path.exists(pf + ".zeksi-bak"):
+                    with io.open(pf + ".zeksi-bak", "w", encoding="utf-8") as f:
+                        json.dump(data, f)
+            except Exception:
+                raise RuntimeError("Не смог прочитать launcher_profiles.json (файл повреждён?). Я его не трогал.")
+        now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+        data.setdefault("profiles", {})[pid] = {"name": os.path.basename(game), "type": "custom", "created": now, "lastUsed": now,
+                                                "icon": "Furnace", "lastVersionId": vid, "gameDir": game, "javaArgs": "-Xmx4G"}
+        self._write_atomic(pf, json.dumps(data, indent=2).encode("utf-8"))
+        self.log("Создал профиль «%s» в обычном лаунчере" % os.path.basename(game))
+        self.install_to(game)
+        return game, pid
+
     def _finish(self, ok, bad, where):
         total = len(self.mods)
         if bad:
@@ -649,6 +696,77 @@ def find_prism():
             seen.add(key)
             found.append((nm, p))
     return found
+
+
+def find_mojang_dir():
+    """Папка данных обычного лаунчера Minecraft."""
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), ".minecraft")
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "minecraft")
+    return os.path.join(os.path.expanduser("~"), ".minecraft")
+
+
+def _exe_candidates_prism(instances_dir):
+    inst = os.path.abspath(instances_dir)
+    env = os.environ
+    c = []
+    d = os.path.dirname(inst)                      # папка данных или переносная версия
+    for nm in ("prismlauncher.exe", "PrismLauncher.exe", "polymc.exe", "MultiMC.exe", "prismlauncher", "PrismLauncher"):
+        c.append(os.path.join(d, nm))
+    if os.name == "nt":
+        for r in (env.get("LOCALAPPDATA", ""), env.get("ProgramFiles", ""), env.get("ProgramFiles(x86)", "")):
+            if r:
+                for sub in ("Programs\\PrismLauncher", "Prism Launcher", "PrismLauncher"):
+                    c.append(os.path.join(r, sub, "prismlauncher.exe"))
+        c += ["C:\\PrismLauncher\\prismlauncher.exe"]
+    elif sys.platform == "darwin":
+        c += ["/Applications/Prism Launcher.app/Contents/MacOS/prismlauncher"]
+    return c
+
+
+def launch_prism(instances_dir, instance_path, run=None, exists=os.path.exists):
+    """Запускает игру из Prism. Возвращает (получилось, что сказать человеку)."""
+    run = run or (lambda cmd: subprocess.Popen(cmd, close_fds=True))
+    iid = os.path.basename(os.path.abspath(instance_path))
+    exe = next((p for p in _exe_candidates_prism(instances_dir) if exists(p)), None)
+    cmds = []
+    if exe:
+        cmds.append([exe, "--launch", iid])
+    cmds.append(["prismlauncher", "--launch", iid])
+    cmds.append(["flatpak", "run", "org.prismlauncher.PrismLauncher", "--launch", iid])
+    for cmd in cmds:
+        try:
+            run(cmd)
+            return True, "Запускаю «%s» через Prism. Первый запуск может долго качать игру: это нормально." % iid
+        except (OSError, ValueError):
+            continue
+    return False, "Не нашёл, как запустить Prism сам. Открой Prism: сборка «%s» уже в списке, нажми на неё и «Запуск»." % iid
+
+
+def launch_mojang(run=None, exists=os.path.exists):
+    """Открывает обычный лаунчер Minecraft. Нужный профиль в нём уже выбран (он последний использованный)."""
+    run = run or (lambda cmd: subprocess.Popen(cmd, close_fds=True))
+    cmds = []
+    if os.name == "nt":
+        env = os.environ
+        for r in (env.get("ProgramFiles(x86)", ""), env.get("ProgramFiles", "")):
+            if r:
+                p = os.path.join(r, "Minecraft Launcher", "MinecraftLauncher.exe")
+                if exists(p):
+                    cmds.append([p])
+        cmds.append(["explorer.exe", "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft"])
+    elif sys.platform == "darwin":
+        cmds.append(["open", "-a", "Minecraft"])
+    else:
+        cmds += [["minecraft-launcher"], ["flatpak", "run", "com.mojang.Minecraft"]]
+    for cmd in cmds:
+        try:
+            run(cmd)
+            return True, "Открываю лаунчер Minecraft. Профиль со сборкой уже выбран, нажми «Играть»."
+        except (OSError, ValueError):
+            continue
+    return False, "Не нашёл лаунчер Minecraft. Открой его сам: профиль со сборкой уже создан и выбран."
 
 
 AI_KEYS = [g for g, _ in GENRES]
@@ -1212,6 +1330,22 @@ def gui():
     btn2.pack(side="left", padx=8)
     btn3 = Btn(brow, "В существующую сборку", lambda: go("folder"))
     btn3.pack(side="left")
+    brow_b = tk.Frame(bottom, bg=BG)
+    brow_b.pack(fill="x", padx=18, pady=(2, 2))
+    btn4 = Btn(brow_b, "Собрать для обычного лаунчера", lambda: go("vanilla"))
+    btn4.pack(side="left")
+    last_launch = []
+    open_btn = Btn(brow_b, "▶ ОТКРЫТЬ ИГРУ", lambda: open_game(), primary=True)
+    open_btn.pack(side="left", padx=8)
+    open_btn.enable(False)
+
+    def open_game():
+        if not last_launch:
+            return
+        kind, inst_dir, path = last_launch[0]
+        ok_, msg = launch_prism(inst_dir, path) if kind == "prism" else launch_mojang()
+        messagebox.showinfo("Сборщик", msg) if ok_ else messagebox.showwarning("Сборщик", msg)
+
     bar = ttk.Progressbar(bottom, mode="indeterminate", style="Green.Horizontal.TProgressbar")
     bar.pack(fill="x", padx=18, pady=(8, 0))
 
@@ -1235,10 +1369,14 @@ def gui():
                     btn.enable(True)
                     btn2.enable(True)
                     btn3.enable(True)
+                    btn4.enable(True)
                     bar.stop()
                     continue
                 if isinstance(s, tuple):
-                    if s[0] == "inst":
+                    if s[0] == "launch":
+                        last_launch[:] = [s[1]]
+                        open_btn.enable(True)
+                    elif s[0] == "inst":
                         inst.set(s[1])
                     elif s[0] == "info":
                         messagebox.showinfo("Сборщик", s[1])
@@ -1273,10 +1411,19 @@ def gui():
                 path = b.create_instance(args["prism"], args["name"])
                 put("")
                 put(("inst", path))
+                put(("launch", ("prism", args["prism"], path)))
                 if b.bad:
                     put(("warn", "Не все моды скачались (%d из %d). Список в журнале. Сборка создана в Prism, целые моды в ней уже лежат.\n\nЧтобы докачать недостающее, нажми «В существующую сборку»: путь уже подставлен." % (len(b.bad), len(b.mods))))
                 else:
                     put(("info", "Готово! Сборка «%s» создана в Prism, все %d модов скачаны и проверены.\n\nОткрой Prism: она в списке. Если не видно, закрой и открой Prism заново." % (os.path.basename(path), len(b.mods))))
+            elif args["mode"] == "vanilla":
+                game, pid = b.create_vanilla(args["name"])
+                put("")
+                put(("launch", ("mojang", "", game)))
+                if b.bad:
+                    put(("warn", "Не все моды скачались (%d из %d). Список в журнале. Целые моды уже лежат в сборке." % (len(b.bad), len(b.mods))))
+                else:
+                    put(("info", "Готово! Сборка «%s» создана в обычном лаунчере Minecraft, все %d модов скачаны и проверены.\n\nНажми «ОТКРЫТЬ ИГРУ»: лаунчер откроется с этой сборкой." % (os.path.basename(game), len(b.mods))))
             elif args["mode"] == "folder":
                 b.install_to(args["inst"])
                 put("")
@@ -1323,6 +1470,7 @@ def gui():
         btn.enable(False)
         btn2.enable(False)
         btn3.enable(False)
+        btn4.enable(False)
         bar.start(12)
         log.config(state="normal")
         log.delete("1.0", "end")
@@ -1340,12 +1488,18 @@ def main(argv):
         cfg = load_cfg()
         b = Builder(Net(arg("--key", cfg.get("cf_key", ""))), arg("--mc", "1.20.1"), arg("--loader", "fabric"), print, int(arg("--per", "3")), target=int(arg("--size", "0")))
         b.build(arg("--wish"))
-        if b.mods and "--prism" in argv:
+        if b.mods and "--vanilla" in argv:
+            game, _ = b.create_vanilla(arg("--name", "Моя сборка"))
+            if "--launch" in argv:
+                print(launch_mojang()[1])
+        elif b.mods and "--prism" in argv:
             found = find_prism()
             if not found:
                 print("Prism Launcher не найден.")
                 return 1
-            b.create_instance(found[0][1], arg("--name", "Моя сборка"))
+            path = b.create_instance(found[0][1], arg("--name", "Моя сборка"))
+            if "--launch" in argv:
+                print(launch_prism(found[0][1], path)[1])
         elif b.mods:
             b.write_pack(arg("--out", "."), arg("--name", "Моя сборка"))
         else:
