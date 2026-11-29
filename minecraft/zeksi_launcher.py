@@ -92,8 +92,10 @@ def gui():
     win = tk.Tk()
     win.title("Zeksi Launcher")
     win.configure(bg=BG)
-    win.geometry("960x720")
-    win.minsize(860, 640)
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    ww, wh = min(960, sw - 40), min(720, sh - 90)       # чтобы окно влезало и на маленький экран
+    win.geometry("%dx%d+%d+%d" % (ww, wh, max(0, (sw - ww) // 2), max(0, (sh - wh) // 2 - 20)))
+    win.minsize(min(860, ww), min(600, wh))
 
     st = ttk.Style()
     try:
