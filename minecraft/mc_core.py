@@ -54,6 +54,8 @@ def os_arch():
 
 
 def default_root():
+    if os.environ.get("ZEKSI_ROOT"):
+        return os.environ["ZEKSI_ROOT"]
     if os_name() == "windows":
         return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ZeksiLauncher")
     if os_name() == "osx":

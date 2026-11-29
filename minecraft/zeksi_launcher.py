@@ -597,6 +597,8 @@ def gui():
     refresh_accounts()
     refresh_instances()
     show("Игры")
+    if "--tab" in sys.argv and sys.argv.index("--tab") + 1 < len(sys.argv) and sys.argv[sys.argv.index("--tab") + 1] in pages:
+        show(sys.argv[sys.argv.index("--tab") + 1])
     load_versions()
     pump()
     addlog("Готово. Создай сборку на вкладке «Новая сборка», добавь игрока слева и нажми ▶ ИГРАТЬ.")

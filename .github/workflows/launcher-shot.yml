@@ -1,0 +1,29 @@
+name: Zeksi Launcher — снимки окна
+on: workflow_dispatch
+jobs:
+  shot:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: pwsh
+        run: |
+          pip install pillow | Out-Null
+          $env:ZEKSI_ROOT = "$env:RUNNER_TEMP\zl"
+          python -c "import sys; sys.path.insert(0,'minecraft'); import mc_core as C; L=C.Launcher(log=lambda s:None); I=C.Instances(L.inst_dir); I.create('Выживание с магией','1.21.1','fabric'); I.create('Лёгкая для слабого ПК','1.20.1','fabric'); I.create('Чистая игра','1.21.1','vanilla'); A=C.Accounts(C.default_root()); A.add(C.offline_account('Zeksi'))"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          foreach ($tab in @("Игры","Моды","Новая сборка","Настройки")) {
+            $proc = Start-Process python -ArgumentList @("minecraft/zeksi_launcher.py","--tab",$tab) -PassThru
+            Start-Sleep -Seconds 7
+            $n = @{"Игры"="1-games";"Моды"="2-mods";"Новая сборка"="3-new";"Настройки"="4-settings"}[$tab]
+            python -c "from PIL import ImageGrab; ImageGrab.grab().save('shots/$n.png')"
+            Stop-Process -Id $proc.Id -Force
+          }
+          Get-ChildItem shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
