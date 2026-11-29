@@ -56,7 +56,7 @@
   }
   function catOf(loader) { return loader === "quilt" ? ["quilt", "fabric"] : [loader]; }
   function search(ctx, query, genre, limit, offset) {
-    var facets = [["project_type:mod"], ["versions:" + ctx.mc], catOf(ctx.loader).map(function (l) { return "categories:" + l; }), ["categories!=library"]];
+    var facets = [["project_type:mod"], ["versions:" + ctx.mc], catOf(ctx.loader).map(function (l) { return "categories:" + l; }), ["categories!=library"], ["client_side!=unsupported"]];
     if (genre) facets.push(["categories:" + genre]);
     return api(MR + "/search?query=" + encodeURIComponent(query || "") + "&facets=" + encodeURIComponent(JSON.stringify(facets)) + "&limit=" + (limit || 12) + (offset ? "&offset=" + offset : "") + "&index=" + (query ? "relevance" : "downloads")).then(function (r) { return r.hits || []; });
   }
@@ -64,6 +64,7 @@
   function searchPage(ctx, query, genre, limit, offset, index, libs) {
     var facets = [["project_type:mod"], ["versions:" + ctx.mc], catOf(ctx.loader).map(function (l) { return "categories:" + l; })];
     if (!libs) facets.push(["categories!=library"]);
+    facets.push(["client_side!=unsupported"]);
     if (genre) facets.push(["categories:" + genre]);
     return api(MR + "/search?query=" + encodeURIComponent(query || "") + "&facets=" + encodeURIComponent(JSON.stringify(facets)) + "&limit=" + limit + "&offset=" + (offset || 0) + "&index=" + (index || (query ? "relevance" : "downloads"))).then(function (r) { return { hits: r.hits || [], total: r.total_hits || 0 }; });
   }
@@ -78,26 +79,40 @@
   // ---- сборка ----
   function Ctx(mc, loader, log, per, base, target) {
     this.mc = mc; this.loader = loader; this.log = log; this.per = per; this.base = base;
-    this.mods = []; this.missing = []; this.seen = {}; this.seenIds = {}; this.target = target || 0; this.max = Math.max(40, this.target + 40);
+    this.mods = []; this.missing = []; this.seen = {}; this.seenIds = {}; this.incompat = {}; this.target = target || 0; this.max = Math.max(40, this.target + 40);
   }
   Ctx.prototype.addMr = function (pid, title, why, icon, depth) {
     var ctx = this; depth = depth || 0;
     if (ctx.seenIds[pid] || ctx.seen[norm(title)]) return Promise.resolve(true);
+    if (ctx.incompat[pid]) { ctx.log("  – " + title + ": не пропускаю, он не дружит с «" + ctx.incompat[pid] + "»", "w"); return Promise.resolve(true); }
     return version(ctx, pid).then(function (v) {
       if (!v) return false;
       var f = (v.files || []).filter(function (x) { return x.primary; })[0] || (v.files || [])[0];
       if (!f) return false;
       if (ctx.seenIds[pid]) return true;
+      var deps = (v.dependencies || []), clash = deps.filter(function (d) { return d.dependency_type === "incompatible" && d.project_id && ctx.seenIds[d.project_id]; })[0];
+      if (clash) { ctx.log("  – " + title + ": не дружит с уже добавленным модом, пропускаю", "w"); return true; }
       ctx.seenIds[pid] = 1; ctx.seen[norm(title)] = 1;
-      ctx.mods.push({ title: title, icon: icon || "", file: f, why: why });
+      var entry = { title: title, icon: icon || "", file: f, why: why, pid: pid };
+      ctx.mods.push(entry);
+      deps.forEach(function (d) { if (d.dependency_type === "incompatible" && d.project_id) ctx.incompat[d.project_id] = title; });
       ctx.log("  + " + title, "ok");
       if (depth >= 4) return true;
-      var deps = (v.dependencies || []).filter(function (d) { return d.dependency_type === "required" && d.project_id; });
-      return deps.reduce(function (chain, d) {
+      var req = deps.filter(function (d) { return d.dependency_type === "required" && d.project_id; }), lost = "";
+      return req.reduce(function (chain, d) {
         return chain.then(function () {
-          return api(MR + "/project/" + d.project_id).then(function (p) { return ctx.addMr(d.project_id, p.title || d.project_id, "нужен для «" + title + "»", p.icon_url, depth + 1); }).catch(function () { });
+          return api(MR + "/project/" + d.project_id).then(function (p) {
+            return ctx.addMr(d.project_id, p.title || d.project_id, "нужен для «" + title + "»", p.icon_url, depth + 1).then(function (ok) { if (!ok && !lost) lost = p.title || d.project_id; });
+          }).catch(function () { });
         });
-      }, Promise.resolve()).then(function () { return true; });
+      }, Promise.resolve()).then(function () {
+        if (!lost) return true;
+        // без обязательного мода этот мод не запустится: убираем его целиком
+        var i = ctx.mods.indexOf(entry); if (i >= 0) ctx.mods.splice(i, 1);
+        delete ctx.seenIds[pid]; delete ctx.seen[norm(title)];
+        ctx.log("  – " + title + ": убрал, для него нет нужного мода «" + lost + "» под " + ctx.loader + " " + ctx.mc, "w");
+        return false;
+      });
     });
   };
   Ctx.prototype.addByName = function (name, why) {

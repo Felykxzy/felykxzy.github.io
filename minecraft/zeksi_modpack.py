@@ -30,7 +30,7 @@ CF = "https://api.curseforge.com/v1"
 CF_GAME = 432          # Minecraft
 CF_CLASS_MODS = 6      # раздел «Моды»
 CF_LOADER = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}
-LOADER_UID = {"fabric": "net.fabricmc.fabric-loader", "forge": "net.minecraftforge", "neoforge": "net.neoforged"}
+LOADER_UID = {"fabric": "net.fabricmc.fabric-loader", "quilt": "org.quiltmc.quilt-loader", "forge": "net.minecraftforge", "neoforge": "net.neoforged"}
 CONFIG = os.path.join(os.path.expanduser("~"), ".zeksi_modpack.json")
 
 # слово из описания -> жанры Modrinth
@@ -150,6 +150,10 @@ def loader_version(net, mc, loader):
         for v in net.json("https://meta.fabricmc.net/v2/versions/loader"):
             if v.get("stable"):
                 return v["version"]
+    if loader == "quilt":
+        for v in net.json("https://meta.quiltmc.org/v3/versions/loader"):
+            if "beta" not in v["version"] and "pre" not in v["version"]:
+                return v["version"]
     if loader == "forge":
         promos = net.json("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")["promos"]
         return promos.get(mc + "-recommended") or promos.get(mc + "-latest")
@@ -205,10 +209,14 @@ class Builder:
         self.missing = []     # не найдено нигде
         self.seen = set()     # нормализованные названия
         self.seen_ids = set()
+        self.incompat = {}    # id мода -> название того, с кем он не дружит
 
     # --- Modrinth ---
+    def cats(self):
+        return ["quilt", "fabric"] if self.loader == "quilt" else [self.loader]
+
     def mr_search_full(self, query, categories=None, limit=12, offset=0, index=None, libs=False):
-        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + self.loader]]
+        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + c for c in self.cats()], ["client_side!=unsupported"]]
         if not libs:
             facets.append(["categories!=library"])
         if categories:
@@ -221,7 +229,7 @@ class Builder:
         return self.mr_search_full(query, categories, limit, offset).get("hits", [])
 
     def mr_version(self, pid):
-        q = urllib.parse.urlencode({"loaders": json.dumps([self.loader]), "game_versions": json.dumps([self.mc])})
+        q = urllib.parse.urlencode({"loaders": json.dumps(self.cats()), "game_versions": json.dumps([self.mc])})
         vs = self.net.json("%s/project/%s/version?%s" % (MR, pid, q))
         if not vs:
             return None
@@ -232,6 +240,9 @@ class Builder:
         key = "mr:" + pid
         if key in self.seen_ids or norm(title) in self.seen:
             return True
+        if pid in self.incompat:
+            self.log("  - %s: пропускаю, он не дружит с «%s»" % (title, self.incompat[pid]))
+            return True
         v = self.mr_version(pid)
         if not v:
             return False
@@ -239,19 +250,37 @@ class Builder:
         f = next((x for x in files if x.get("primary")), files[0] if files else None)
         if not f:
             return False
+        deps = v.get("dependencies") or []
+        if any(d.get("dependency_type") == "incompatible" and ("mr:" + str(d.get("project_id"))) in self.seen_ids for d in deps):
+            self.log("  - %s: не дружит с уже добавленным модом, пропускаю" % title)
+            return True
         self.seen_ids.add(key)
         self.seen.add(norm(title))
         hs = f.get("hashes") or {}
-        self.mods.append({"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why})
+        entry = {"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why}
+        self.mods.append(entry)
+        for d in deps:
+            if d.get("dependency_type") == "incompatible" and d.get("project_id"):
+                self.incompat[d["project_id"]] = title
         self.log("  + %s (Modrinth)" % title)
         if depth < 4:
-            for d in v.get("dependencies") or []:
+            lost = None
+            for d in deps:
                 if d.get("dependency_type") == "required" and d.get("project_id"):
                     try:
                         p = self.net.json("%s/project/%s" % (MR, d["project_id"]))
-                        self.add_mr(d["project_id"], p.get("title", d["project_id"]), "нужен для «%s»" % title, depth + 1)
                     except Exception:
-                        pass
+                        continue
+                    if not self.add_mr(d["project_id"], p.get("title", d["project_id"]), "нужен для «%s»" % title, depth + 1) and not lost:
+                        lost = p.get("title", d["project_id"])
+            if lost:
+                # без обязательного мода этот не запустится: убираем его
+                if entry in self.mods:
+                    self.mods.remove(entry)
+                self.seen_ids.discard(key)
+                self.seen.discard(norm(title))
+                self.log("  - %s: убрал, для него нет нужного мода «%s» под %s %s" % (title, lost, self.loader, self.mc))
+                return False
         return True
 
     # --- CurseForge ---
@@ -432,6 +461,8 @@ class Builder:
         if not lv:
             self.log("  ! Не удалось узнать версию загрузчика %s. Prism предложит выбрать её сам." % self.loader)
         comps = [{"uid": "net.minecraft", "version": self.mc, "important": True}]
+        if self.loader in ("fabric", "quilt"):
+            comps.append({"uid": "net.fabricmc.intermediary", "version": self.mc, "dependencyOnly": True})
         if lv:
             comps.append({"uid": LOADER_UID[self.loader], "version": lv})
         cfg = "InstanceType=OneSix\nname=%s\niconKey=default\nOverrideMemory=true\nMaxMemAlloc=4096\nMinMemAlloc=1024\n" % name
@@ -1107,7 +1138,7 @@ def gui():
     mc.set(cfg.get("mc", "1.20.1"))
     mc.pack(side="left", padx=(6, 16))
     tk.Label(r2, text="Загрузчик", bg=CARD, fg=MUT, font=(F, 10)).pack(side="left")
-    ld = ttk.Combobox(r2, width=9, values=["fabric", "forge", "neoforge"], state="readonly")
+    ld = ttk.Combobox(r2, width=9, values=["fabric", "quilt", "forge", "neoforge"], state="readonly")
     ld.set(cfg.get("loader", "fabric"))
     ld.pack(side="left", padx=(6, 16))
     tk.Label(r2, text="Модов на жанр", bg=CARD, fg=MUT, font=(F, 10)).pack(side="left")

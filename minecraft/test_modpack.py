@@ -57,7 +57,9 @@ with tempfile.TemporaryDirectory() as d:
     assert ".minecraft/mods/sodium.jar" in names and ".minecraft/mods/xaero.jar" in names
     assert ".minecraft/mods/magic.jar" not in names  # контрольная сумма не совпала
     pack = json.loads(z.read("mmc-pack.json"))
-    assert pack["components"][0]["version"] == "1.20.1" and pack["components"][1]["version"] == "0.15.11", pack
+    cm = {c["uid"]: c for c in pack["components"]}
+    assert cm["net.minecraft"]["version"] == "1.20.1" and cm["net.fabricmc.fabric-loader"]["version"] == "0.15.11", pack
+    assert cm["net.fabricmc.intermediary"]["version"] == "1.20.1", pack
     assert b"name=\xd0\xa2\xd0\xb5\xd1\x81\xd1\x82" in z.read("instance.cfg")
     assert "Magic Thing" in rep and "Не скачалось" in rep and "не нашёл" in rep.lower()
     assert ok == 3
@@ -146,7 +148,7 @@ with tempfile.TemporaryDirectory() as d:
     assert os.path.basename(p1) == "Моя сборка" and os.path.basename(p2) == "Моя сборка (2)"
     assert os.path.exists(os.path.join(p1, "instance.cfg")) and "name=Моя сборка" in open(os.path.join(p1, "instance.cfg"), encoding="utf-8").read()
     pk = json.load(open(os.path.join(p1, "mmc-pack.json"), encoding="utf-8"))
-    assert [c["uid"] for c in pk["components"]] == ["net.minecraft", "net.fabricmc.fabric-loader"] and pk["components"][0]["version"] == "1.20.1"
+    assert [c["uid"] for c in pk["components"]] == ["net.minecraft", "net.fabricmc.intermediary", "net.fabricmc.fabric-loader"] and pk["components"][0]["version"] == "1.20.1"
     assert sorted(os.listdir(os.path.join(p1, ".minecraft", "mods"))) == ["fabric-api.jar", "sodium.jar"]
 # поиск Prism
 with tempfile.TemporaryDirectory() as h:
@@ -206,3 +208,23 @@ assert len(items) == 50 and total == 120 and "categories!=library" in c.last[0] 
 items, total = bc.catalog_page("", None, 50, 100, "updated", True)
 assert len(items) == 20 and "categories!=library" not in c.last[0] and c.last[1:] == ("updated", 100, 50)
 print("modpack: каталог по страницам проверен")
+
+# несовместимые моды и потерянные зависимости
+class Inc(M.Net):
+    def json(self, url, headers=None):
+        p = urllib.parse.urlparse(url).path
+        F = lambda n: [{"primary": True, "filename": n + ".jar", "url": "http://x/" + n, "hashes": {}}]
+        if "/project/A/version" in p: return [{"version_type": "release", "files": F("a"), "dependencies": [{"dependency_type": "incompatible", "project_id": "B"}]}]
+        if "/project/B/version" in p: return [{"version_type": "release", "files": F("b"), "dependencies": []}]
+        if "/project/C/version" in p: return [{"version_type": "release", "files": F("c"), "dependencies": [{"dependency_type": "required", "project_id": "D"}]}]
+        if "/project/D/version" in p: return []
+        if p.endswith("/project/D"): return {"title": "Dep"}
+        return {}
+bi = M.Builder(Inc(""), "1.20.1", "fabric", lambda s: None, base_opt=False)
+assert bi.add_mr("A", "Aa", "t") and bi.add_mr("B", "Bb", "t")
+assert [m["title"] for m in bi.mods] == ["Aa"], bi.mods          # B не дружит с A
+assert bi.add_mr("C", "Cc", "t") is False
+assert [m["title"] for m in bi.mods] == ["Aa"], bi.mods          # C убран: нет D
+bq = M.Builder(Inc(""), "1.20.1", "quilt", lambda s: None, base_opt=False)
+assert bq.cats() == ["quilt", "fabric"] and "quilt" in M.LOADER_UID
+print("modpack: несовместимость, зависимости и Quilt проверены")
