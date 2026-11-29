@@ -604,4 +604,7 @@ def gui():
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:      # проверка сборки exe: всё ли на месте
+        import tkinter  # noqa: F401
+        sys.exit(0)
     gui()
