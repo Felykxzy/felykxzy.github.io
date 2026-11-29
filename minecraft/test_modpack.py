@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory() as d:
     assert b"name=\xd0\xa2\xd0\xb5\xd1\x81\xd1\x82" in z.read("instance.cfg")
     assert "Magic Thing" in rep and "Не скачалось" in rep and "не нашёл" in rep.lower()
     assert ok == 3
+    z.close()
 # без ключа CurseForge: мод только на CF уходит в «не нашёл»
 b2 = M.Builder(Fake(""), "1.20.1", "fabric", lambda s: None, base_opt=False)
 b2.build("xaero's minimap")
