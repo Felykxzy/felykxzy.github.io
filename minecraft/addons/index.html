@@ -6,60 +6,166 @@
 <meta name="theme-color" content="#120f1f">
 <title>Аддоны Minecraft для телефона</title>
 <meta name="description" content="Аддоны для Minecraft Bedrock на телефоне и планшете: поиск по жанрам и как установить.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#120f1f;--card:#1c1830;--fld:#27223f;--line:#3b3562;--ink:#f1f0ff;--mut:#a7a3d0;--gr:#5ee68a;--vi:#a77bff;color-scheme:dark}
+
+:root{--bg:#0d1220;--panel:#1a2236;--panel2:#252f49;--edge:#080b14;--ink:#eef2ff;--mut:#9fabcf;--grass:#62d140;--grass-d:#3a9a25;--dirt:#7b4f2e;--dia:#3fe3d3;--gold:#ffc93c;--red:#ff6b6b;--px:"Press Start 2P","Courier New",monospace;--body:"Rubik","Segoe UI",system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{overflow-x:hidden;overscroll-behavior-x:none;-webkit-text-size-adjust:100%}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.45 "Segoe UI",system-ui,sans-serif}
-body{overflow-x:hidden;min-height:100vh;background:radial-gradient(800px 420px at 85% -10%,rgba(94,230,138,.16),transparent 60%),radial-gradient(700px 500px at -10% 25%,rgba(167,123,255,.16),transparent 60%),var(--bg);padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
-.wrap{max-width:760px;margin:0 auto;min-width:0}.wrap *{min-width:0;overflow-wrap:anywhere}
-header{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.back{display:inline-flex;align-items:center;height:40px;padding:0 16px;border-radius:99px;background:var(--card);color:var(--ink);text-decoration:none;font-weight:800;border:1px solid var(--line);flex:none}
-h1{margin:0;font:800 clamp(18px,5vw,24px)/1.15 system-ui,sans-serif;color:var(--gr)}
-.lead{color:var(--mut);margin:6px 0 14px;font-size:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin:12px 0}
-h2{margin:0 0 6px;font:800 16px system-ui,sans-serif}
-.hint{color:var(--mut);font-size:13px;margin:0 0 10px}
-.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{height:38px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--fld);color:var(--ink);font:700 14px system-ui,sans-serif;cursor:pointer}
-.chip[aria-pressed=true]{background:var(--vi);color:#10061f;border-color:var(--vi)}
-input{height:44px;border-radius:12px;border:1px solid var(--line);background:var(--fld);color:var(--ink);font:600 15px system-ui,sans-serif;padding:0 12px;width:100%;margin-top:10px}
-.go{display:flex;align-items:center;justify-content:center;height:48px;border-radius:14px;background:var(--gr);color:#07210f;font-weight:800;text-decoration:none;margin-top:10px;text-align:center}
-.go.alt{background:var(--fld);color:var(--ink)}
-ol{margin:0;padding-left:20px}li{margin:6px 0}
-.warn{border-color:#ffcf6b;color:#ffe6a8}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--body)}
+body{overflow-x:hidden;min-height:100vh;touch-action:pan-y;padding:0 max(14px,env(safe-area-inset-right)) max(36px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));background:
+ radial-gradient(500px 260px at 90% 120px,rgba(98,209,64,.16),transparent 70%),
+ radial-gradient(520px 320px at -10% 520px,rgba(63,227,211,.10),transparent 70%),
+ repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 2px,transparent 2px 4px),var(--bg)}
+.wrap{max-width:760px;margin:0 auto;min-width:0}.wrap *{min-width:0;overflow-wrap:anywhere}.wrap select,.wrap input,.wrap button,.wrap a,.wrap textarea{overflow-wrap:normal}
+
+/* шапка-мир: небо, солнце, облака, трава и земля */
+.hero{position:relative;margin:0 calc(-1*max(14px,env(safe-area-inset-left))) 0;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-left)) 74px;background:linear-gradient(#17335f,#2c5c9e 70%,#5f9bd6);overflow:hidden;image-rendering:pixelated}
+.hero::before{content:"";position:absolute;right:26px;top:26px;width:34px;height:34px;background:#ffe27a;box-shadow:0 0 0 6px rgba(255,226,122,.25),0 0 40px 10px rgba(255,226,122,.35)}
+.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:46px;background:
+ linear-gradient(var(--grass) 0 12px,var(--grass-d) 12px 18px,transparent 18px),
+ repeating-linear-gradient(90deg,rgba(0,0,0,.14) 0 16px,transparent 16px 32px),var(--dirt);box-shadow:inset 0 -3px 0 rgba(0,0,0,.3)}
+.cloud{position:absolute;height:14px;background:#fff;opacity:.9;box-shadow:14px -10px 0 #fff,28px 0 0 #fff}.c1{left:10%;top:62px;width:34px}.c2{left:52%;top:30px;width:26px;opacity:.7}
+.nav{position:relative;z-index:2;display:flex;align-items:center;gap:10px}
+.back{display:inline-flex;align-items:center;height:38px;padding:0 14px;background:rgba(8,11,20,.55);backdrop-filter:blur(4px);color:#fff;text-decoration:none;font:700 13px var(--body);border:3px solid var(--edge);border-radius:0;flex:none}
+.brand{position:relative;z-index:2;display:flex;align-items:center;gap:14px;margin-top:22px}
+.logo{flex:none;width:58px;height:58px;filter:drop-shadow(0 4px 0 rgba(0,0,0,.35))}
+h1{margin:0;font:400 clamp(15px,4.6vw,22px)/1.35 var(--px);color:#fff;text-shadow:3px 3px 0 #0b2a1a,0 0 14px rgba(98,209,64,.5)}
+.sub{position:relative;z-index:2;margin:10px 0 0;color:#dbe8ff;font-size:13.5px;max-width:34em;text-shadow:0 1px 0 rgba(0,0,0,.4)}
+
+/* карточки-панели как в интерфейсе игры */
+.card{position:relative;background:var(--panel);border:3px solid var(--edge);border-radius:0;padding:16px 14px 14px;margin:20px 0 0;box-shadow:inset 3px 3px 0 rgba(255,255,255,.08),inset -3px -3px 0 rgba(0,0,0,.28),0 5px 0 var(--edge)}
+h2{display:flex;align-items:center;gap:10px;margin:0 0 6px;font:400 11px/1.5 var(--px);color:#fff;letter-spacing:.02em}
+h2 .n{flex:none;display:inline-grid;place-items:center;width:30px;height:30px;background:var(--grass);color:#0b2a12;font:400 12px var(--px);border:3px solid var(--edge);box-shadow:inset 2px 2px 0 rgba(255,255,255,.4),inset -2px -2px 0 rgba(0,0,0,.25)}
+.hint{color:var(--mut);font-size:13.5px;margin:0 0 12px}
+.card.ai{border-color:#0a3b3b;background:linear-gradient(160deg,#143338,#1a2236 55%);box-shadow:inset 3px 3px 0 rgba(63,227,211,.2),inset -3px -3px 0 rgba(0,0,0,.28),0 5px 0 var(--edge),0 0 28px rgba(63,227,211,.18)}
+.card.ai h2 .n{background:var(--dia);color:#052a28}
+.card.warn-c{border-color:#4d3a10}
+
+/* жанры как слоты инвентаря */
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.chip{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:64px;padding:8px 4px;background:var(--panel2);color:var(--ink);font:500 12.5px/1.15 var(--body);text-align:center;cursor:pointer;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(255,255,255,.1),inset -3px -3px 0 rgba(0,0,0,.3);transition:transform .08s}
+.chip:active{transform:translateY(2px)}
+.chip .e{font-size:22px;line-height:1}
+.chip[aria-pressed=true]{background:#2c5a2a;border-color:var(--grass);box-shadow:inset 3px 3px 0 rgba(255,255,255,.2),inset -3px -3px 0 rgba(0,0,0,.3),0 0 0 2px var(--edge),0 0 16px rgba(98,209,64,.45);font-weight:700}
+
+input[type=text],input[type=search],input[type=password],select,textarea{width:100%;height:46px;background:#10162a;color:var(--ink);font:500 15px var(--body);padding:0 12px;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(0,0,0,.45),inset -2px -2px 0 rgba(255,255,255,.07)}
+textarea{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
+input:focus,select:focus,textarea:focus,summary:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--dia);outline-offset:2px}
+input::placeholder,textarea::placeholder{color:#6572a0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1 1 120px;min-width:0}
+label.l{display:block;color:var(--mut);font:500 12px var(--body);margin:0 0 5px}
+.chk{display:flex;gap:10px;align-items:center;margin-top:14px;font-size:14px}
+.chk input{appearance:none;-webkit-appearance:none;flex:none;width:26px;height:26px;background:#10162a;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(0,0,0,.45);display:grid;place-items:center}
+.chk input:checked{background:var(--grass)}.chk input:checked::after{content:"";width:10px;height:6px;border-left:4px solid #0b2a12;border-bottom:4px solid #0b2a12;transform:rotate(-45deg) translate(1px,-1px)}
+details{margin-top:12px}summary{cursor:pointer;color:var(--dia);font:500 13.5px var(--body);padding:6px 0}
+
+/* кнопки: блоки, которые вдавливаются */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;background:var(--panel2);color:var(--ink);font:700 14px var(--body);cursor:pointer;border:3px solid var(--edge);border-radius:0;white-space:nowrap;max-width:100%;box-shadow:inset 3px 3px 0 rgba(255,255,255,.14),inset -3px -3px 0 rgba(0,0,0,.3),0 5px 0 var(--edge);transition:transform .08s,box-shadow .08s}
+.btn:active:not(:disabled){transform:translateY(4px);box-shadow:inset 3px 3px 0 rgba(255,255,255,.14),inset -3px -3px 0 rgba(0,0,0,.3),0 1px 0 var(--edge)}
+.btn.go{background:var(--grass);color:#08240f;font:400 12px/1.4 var(--px);min-height:56px;box-shadow:inset 3px 3px 0 rgba(255,255,255,.45),inset -4px -4px 0 rgba(0,0,0,.28),0 5px 0 var(--edge)}
+.btn.ai{background:var(--dia);color:#05302c;font:400 11px/1.4 var(--px);min-height:56px;box-shadow:inset 3px 3px 0 rgba(255,255,255,.5),inset -4px -4px 0 rgba(0,0,0,.25),0 5px 0 var(--edge)}
+.btn:disabled{opacity:.55;cursor:default;filter:grayscale(.4)}
+#go{width:100%;margin-top:24px}
+.note{color:var(--mut);font-size:13px;margin:10px 0 0}.note a{color:var(--grass)}
+.tip{display:block;text-decoration:none;color:inherit;margin-top:14px;padding:12px 14px;background:rgba(255,201,60,.09);border:3px dashed #5a4710}
+.tip b{color:var(--gold)}
+
+/* полоса опыта вместо прогресса */
+.bar{height:20px;margin-top:16px;background:#10162a;border:3px solid var(--edge);box-shadow:inset 3px 3px 0 rgba(0,0,0,.5);overflow:hidden;position:relative}
+.bar i{display:block;height:100%;width:34%;background:repeating-linear-gradient(90deg,#8cf05a 0 12px,#5fc23a 12px 15px);animation:b 1.2s steps(14) infinite alternate;box-shadow:0 0 14px rgba(140,240,90,.7)}
+@keyframes b{to{margin-left:66%}}
+/* планшеты и большие экраны: две колонки, крупнее шапка и кнопки */
+@media(min-width:760px){
+.wrap{max-width:1120px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px;align-items:start}
+.wrap>*{grid-column:1/-1}
+.wrap>.card{margin:22px 0 0;grid-column:auto}
+.wrap>.card.cube{grid-column:1/-1;display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap}.wrap>.card.cube h2{flex:1 1 100%;margin-bottom:0}.wrap>.card.cube .hint{flex:1 1 360px;margin:0}.wrap>.card.cube .btn{flex:0 0 280px}
+.wrap>.card.ai{grid-column:1;grid-row:span 2}
+.hero{padding-bottom:96px}
+.hero::before{width:46px;height:46px;right:6%;top:30px}
+.hero::after{height:56px}
+.logo{width:84px;height:84px}
+h1{font-size:clamp(22px,3vw,32px)}
+.sub{font-size:16px;max-width:38em}
+.c1{top:76px}.c2{top:36px}
+.btn{min-height:54px;font-size:15px}
+.chip{min-height:62px}
+.wrap>.btn.go{margin-top:26px}
+#log{font-size:14px}
+.res .card{margin-top:22px}
+.wrap>.card .row>*{flex:1 1 150px}
+.res .mods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+}
+@media(min-width:1100px){.res .mods{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(hover:hover){.btn:hover{filter:brightness(1.12)}.chip:hover{filter:brightness(1.15)}}
+@media(prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}.chip,.btn{transition:none}}
+#log{margin-top:14px;background:#060912;border:3px solid var(--edge);padding:12px;font:12.5px/1.6 "JetBrains Mono",ui-monospace,Consolas,monospace;max-height:260px;overflow:auto;white-space:pre-wrap;box-shadow:inset 3px 3px 0 rgba(0,0,0,.5)}
+#log div::before{content:"> ";color:#3a4570}#log .ok{color:var(--grass)}#log .w{color:var(--gold)}#log .h{color:var(--dia)}
+
+/* моды как предметы */
+.m{display:flex;gap:12px;align-items:center;padding:8px 10px;background:var(--panel2);color:inherit;font:inherit;text-align:left;width:100%;cursor:pointer;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(255,255,255,.08),inset -3px -3px 0 rgba(0,0,0,.28)}
+.m.sel{background:#2c5a2a;border-color:var(--grass)}
+.ic{flex:none;width:48px;height:48px;object-fit:cover;background:#10162a;border:3px solid var(--edge);display:flex;align-items:center;justify-content:center;font:400 14px var(--px);color:#fff;image-rendering:auto}
+.m b{display:block;font-size:15px;font-weight:700}.m span{display:block;color:var(--mut);font-size:12.5px;line-height:1.3}.m em{font-style:normal;color:var(--dia);font-weight:700;font-size:12px}
+.tag{margin-left:auto;font:400 9px var(--px);color:var(--grass);white-space:nowrap}
+.res{margin-top:6px}.res .card{border-color:#1f5a1f;box-shadow:inset 3px 3px 0 rgba(98,209,64,.3),inset -3px -3px 0 rgba(0,0,0,.28),0 5px 0 var(--edge),0 0 30px rgba(98,209,64,.22)}
+.dl{display:flex;width:100%;text-decoration:none;margin-top:12px}
+.err{color:#ffe0e3;background:#3a1620;border:3px solid #7a2433;padding:12px 14px;margin-top:12px}
+#aiMsg{min-height:1.2em}
+
+@media(min-width:760px){dialog{margin:auto;height:86vh}}
+.dfoot{display:flex;gap:10px;padding:12px 0 max(14px,env(safe-area-inset-bottom))}.dfoot .btn{flex:1}
+.footer{margin:26px 0 0;text-align:center;color:#56628f;font-size:12px}
+
+/* Bedrock: фиолетовая ночь вместо дня, серый камень вместо земли */
+.hero{background:linear-gradient(#1a1240,#3b2a7a 70%,#6a55c4)}
+.hero::before{background:#e9e2ff;box-shadow:0 0 0 6px rgba(233,226,255,.22),0 0 40px 10px rgba(167,123,255,.4)}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s;display:grid;gap:10px}
+.steps li{counter-increment:s;position:relative;padding:10px 12px 10px 54px;background:var(--panel2);border:3px solid var(--edge);box-shadow:inset 3px 3px 0 rgba(255,255,255,.08),inset -3px -3px 0 rgba(0,0,0,.28)}
+.steps li::before{content:counter(s);position:absolute;left:10px;top:10px;width:30px;height:30px;display:grid;place-items:center;background:var(--grass);color:#0b2a12;font:400 12px var(--px);border:3px solid var(--edge);box-shadow:inset 2px 2px 0 rgba(255,255,255,.4),inset -2px -2px 0 rgba(0,0,0,.25)}
+.btn.alt{background:var(--panel2)}
+.card.warn-c h2 .n{background:var(--gold);color:#3a2a00}
+a.btn{text-decoration:none;width:100%;margin-top:12px}
+.wrap>.card.warn-c{grid-column:1/-1}
+@media(min-width:760px){.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px;align-items:start}.cols>.card{margin-top:22px}}
 </style>
 </head>
 <body>
 <div class="wrap">
-<header><a class="back" href="../">‹ Назад</a><h1>Аддоны для телефона</h1></header>
-<p class="lead">Для обычного Minecraft из магазина (Bedrock) на телефоне и планшете. Выбери, что хочешь, и открой поиск готовых аддонов.</p>
+<div class="hero"><i class="cloud c1"></i><i class="cloud c2"></i>
+<div class="nav"><a class="back" href="../">‹ Сборщик модов</a></div>
+<div class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><polygon points="32,4 58,18 32,32 6,18" fill="#7be05a"/><polygon points="6,18 32,32 32,60 6,46" fill="#8a5a34"/><polygon points="58,18 32,32 32,60 58,46" fill="#6b4426"/><g stroke="#08140a" stroke-width="2.5" fill="none" stroke-linejoin="round"><polygon points="32,4 58,18 58,46 32,60 6,46 6,18"/><path d="M6 18l26 14 26-14M32 32v28"/></g><g fill="#a6f08a"><rect x="26" y="14" width="6" height="4"/><rect x="38" y="18" width="5" height="4"/></g></svg><h1>АДДОНЫ ДЛЯ BEDROCK</h1></div>
+<p class="sub">Для обычного Minecraft из магазина на телефоне и планшете. Выбери, что хочешь, и открой поиск готовых аддонов.</p></div>
 
-<div class="card"><h2>1. Что ищем</h2><p class="hint">Нажми на жанры или впиши своё.</p>
+<div class="cols">
+<div class="card"><h2><span class="n">1</span>Что ищем</h2><p class="hint">Нажми на жанры или впиши своё.</p>
 <div class="chips" id="chips"></div>
-<input type="search" id="q" placeholder="Например: динозавры, мебель, оружие" autocomplete="off">
-<a class="go" id="cf" href="#" target="_blank" rel="noopener">Искать на CurseForge</a>
-<a class="go alt" id="mp" href="#" target="_blank" rel="noopener">Искать на MCPEDL</a>
+<div style="margin-top:10px"><input type="search" id="q" placeholder="Например: динозавры, мебель, оружие" autocomplete="off"></div>
+<a class="btn go" id="cf" href="#" target="_blank" rel="noopener">Искать на CurseForge</a>
+<a class="btn alt" id="mp" href="#" target="_blank" rel="noopener">Искать на MCPEDL</a>
 </div>
 
-<div class="card"><h2>2. Как поставить</h2>
-<ol>
+<div class="card"><h2><span class="n">2</span>Как поставить</h2>
+<ol class="steps">
 <li>Скачай файл аддона. Он заканчивается на <b>.mcaddon</b> или <b>.mcpack</b>.</li>
 <li>Нажми на файл и выбери «Открыть в Minecraft». Игра сама его установит.</li>
 <li>Создай мир или открой старый: «Изменить» → «Наборы ресурсов» и «Наборы поведения» → включи аддон.</li>
 <li>В настройках мира включи «Экспериментальные функции», если аддон просит.</li>
 </ol>
-<p class="hint" style="margin-top:10px">На айфоне файл можно открыть через «Файлы» → поделиться → Minecraft.</p></div>
+<p class="note">На айфоне файл можно открыть через «Файлы» → поделиться → Minecraft.</p></div>
+</div>
 
-<div class="card warn"><h2>Осторожно</h2>
-<p class="hint" style="color:inherit;margin:0">Качай только файлы <b>.mcaddon</b> и <b>.mcpack</b>. Если сайт предлагает .apk, .exe или «установщик», это не аддон, закрой его. Перед установкой сохрани копию мира. Аддон должен подходить к версии твоей игры (это написано на его странице).</p></div>
+<div class="card warn-c"><h2><span class="n">!</span>Осторожно</h2>
+<p class="hint" style="margin:0">Качай только файлы <b>.mcaddon</b> и <b>.mcpack</b>. Если сайт предлагает .apk, .exe или «установщик», это не аддон, закрой его. Перед установкой сохрани копию мира. Аддон должен подходить к версии твоей игры (это написано на его странице).</p>
+</div>
 </div>
 <script>
-var G=["Динозавры","Животные","Мебель","Оружие","Магия","Машины","Еда","Мини-игры","Мобы","Шейдеры и графика"];
-var T={"Динозавры":"dinosaurs","Животные":"animals","Мебель":"furniture","Оружие":"weapons","Магия":"magic","Машины":"cars","Еда":"food","Мини-игры":"minigame","Мобы":"mobs","Шейдеры и графика":"graphics"};
+var G=[["🦖","Динозавры","dinosaurs"],["🐾","Животные","animals"],["🪑","Мебель","furniture"],["⚔️","Оружие","weapons"],["🔮","Магия","magic"],["🚗","Машины","cars"],["🍖","Еда","food"],["🎮","Мини-игры","minigame"],["👾","Мобы","mobs"],["✨","Шейдеры и графика","graphics"]];
 var sel={},ch=document.getElementById("chips"),q=document.getElementById("q");
-G.forEach(function(g){var b=document.createElement("button");b.type="button";b.className="chip";b.textContent=g;b.setAttribute("aria-pressed","false");b.onclick=function(){sel[g]=!sel[g];b.setAttribute("aria-pressed",sel[g]);upd()};ch.appendChild(b)});
-function words(){var a=Object.keys(sel).filter(function(k){return sel[k]}).map(function(k){return T[k]});if(q.value.trim())a.push(q.value.trim());return a.join(" ")}
+G.forEach(function(g){var b=document.createElement("button");b.type="button";b.className="chip";b.innerHTML='<span class="e">'+g[0]+'</span>'+g[1];b.setAttribute("aria-pressed","false");b.onclick=function(){sel[g[1]]=!sel[g[1]];b.setAttribute("aria-pressed",!!sel[g[1]]);upd()};ch.appendChild(b)});
+function words(){var a=G.filter(function(g){return sel[g[1]]}).map(function(g){return g[2]});if(q.value.trim())a.push(q.value.trim());return a.join(" ")}
 function upd(){var w=encodeURIComponent(words()||"addon");
 document.getElementById("cf").href="https://www.curseforge.com/minecraft-bedrock/search?search="+w;
 document.getElementById("mp").href="https://mcpedl.com/?s="+w}
