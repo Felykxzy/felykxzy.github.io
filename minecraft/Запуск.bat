@@ -2,17 +2,19 @@
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
-title Сборщик модов Minecraft
+title Zeksi Launcher
 
-rem ---- 1. Есть ли сама программа рядом? Если нет, скачиваем ----
-if not exist "zeksi_modpack.py" (
-  echo Не нашёл файл программы, скачиваю его...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Felykxzy/felykxzy.github.io/main/minecraft/zeksi_modpack.py' -OutFile 'zeksi_modpack.py' } catch { exit 1 }"
-  if errorlevel 1 (
-    echo.
-    echo Не получилось скачать. Проверь интернет и запусти этот файл ещё раз.
-    pause
-    exit /b 1
+rem ---- 1. Есть ли файлы программы рядом? Чего нет, то скачиваем ----
+for %%F in (zeksi_launcher.py mc_core.py zeksi_modpack.py) do (
+  if not exist "%%F" (
+    echo Не нашёл файл %%F, скачиваю его...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/Felykxzy/felykxzy.github.io/main/minecraft/%%F' -OutFile '%%F' } catch { exit 1 }"
+    if errorlevel 1 (
+      echo.
+      echo Не получилось скачать. Проверь интернет и запусти этот файл ещё раз.
+      pause
+      exit /b 1
+    )
   )
 )
 
@@ -43,7 +45,7 @@ pause
 exit /b 1
 
 :run
-"%PY%" "%~dp0zeksi_modpack.py"
+"%PY%" "%~dp0zeksi_launcher.py"
 pause
 exit /b 0
 

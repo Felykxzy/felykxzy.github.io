@@ -1,0 +1,763 @@
+# -*- coding: utf-8 -*-
+"""Ядро лаунчера Zeksi: скачивает игру, библиотеки, ресурсы и Java, ставит Fabric/Quilt и запускает Minecraft.
+Всё обращение в интернет идёт через одну функцию fetch(url) -> bytes, её можно подменить в тестах."""
+import concurrent.futures
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+
+UA = "ZeksiLauncher/1.0 (github.com/Felykxzy/felykxzy.github.io)"
+MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+JAVA_ALL = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
+ASSET_URL = "https://resources.download.minecraft.net/"
+LIB_URL = "https://libraries.minecraft.net/"
+FABRIC_META = "https://meta.fabricmc.net/v2"
+QUILT_META = "https://meta.quiltmc.org/v3"
+LAUNCHER_NAME = "ZeksiLauncher"
+LAUNCHER_VERSION = "1.0"
+NO_WINDOW = 0x08000000
+
+
+class LauncherError(Exception):
+    """Ошибка, которую можно показать человеку как есть."""
+
+
+# ---------------------------------------------------------------- система
+def os_name():
+    if sys.platform.startswith("win"):
+        return "windows"
+    if sys.platform == "darwin":
+        return "osx"
+    return "linux"
+
+
+def os_arch():
+    m = platform.machine().lower()
+    if m in ("arm64", "aarch64"):
+        return "arm64"
+    if m in ("x86_64", "amd64"):
+        return "x86_64"
+    return "x86"
+
+
+def default_root():
+    if os_name() == "windows":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ZeksiLauncher")
+    if os_name() == "osx":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "ZeksiLauncher")
+    return os.path.join(os.path.expanduser("~"), ".zeksi-launcher")
+
+
+def http_get(url, headers=None):
+    h = {"User-Agent": UA}
+    h.update(headers or {})
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = resp.read()
+        cl = resp.headers.get("Content-Length")
+        if cl and cl.isdigit() and len(data) != int(cl):
+            raise urllib.error.URLError("скачалось %d из %d байт" % (len(data), int(cl)))
+        return data
+
+
+# ---------------------------------------------------------------- правила и имена
+def rules_ok(rules, features=None, osn=None, arch=None):
+    """Правила Mojang: если правил нет, можно; иначе последнее подходящее правило решает."""
+    if not rules:
+        return True
+    osn = osn or os_name()
+    arch = arch or os_arch()
+    features = features or {}
+    allowed = False
+    for r in rules:
+        ok = True
+        o = r.get("os")
+        if o:
+            if o.get("name") and o["name"] != osn:
+                ok = False
+            if ok and o.get("arch") and not re.match(o["arch"], "x86" if arch == "x86" else arch):
+                ok = False
+        f = r.get("features")
+        if ok and f:
+            for k, v in f.items():
+                if bool(features.get(k)) != bool(v):
+                    ok = False
+        if ok:
+            allowed = r.get("action") == "allow"
+    return allowed
+
+
+def maven_path(name):
+    """group:artifact:version[:classifier][@ext] -> путь внутри библиотеки"""
+    ext = "jar"
+    if "@" in name:
+        name, ext = name.split("@", 1)
+    p = name.split(":")
+    if len(p) < 3:
+        raise LauncherError("Странное имя библиотеки: " + name)
+    g, a, v = p[0], p[1], p[2]
+    cl = "-" + p[3] if len(p) > 3 else ""
+    return "%s/%s/%s/%s-%s%s.%s" % (g.replace(".", "/"), a, v, a, v, cl, ext)
+
+
+def lib_key(name):
+    p = name.split(":")
+    return ":".join([p[0], p[1]] + p[3:4])
+
+
+def sha1_file(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def normalize(v):
+    """Старый формат minecraftArguments превращаем в новый arguments."""
+    v = dict(v)
+    if "arguments" not in v:
+        v["arguments"] = {"jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+                          "game": (v.get("minecraftArguments") or "").split()}
+    v.setdefault("libraries", [])
+    return v
+
+
+def merge_version(parent, child):
+    """Fabric/Quilt-профиль + ванильная версия = одна версия."""
+    parent, child = normalize(parent), normalize(child)
+    m = dict(parent)
+    for k, val in child.items():
+        if k not in ("libraries", "arguments", "inheritsFrom", "minecraftArguments"):
+            m[k] = val
+    libs, seen = [], set()
+    for lib in child["libraries"] + parent["libraries"]:
+        k = lib_key(lib["name"])
+        if k in seen:
+            continue
+        seen.add(k)
+        libs.append(lib)
+    m["libraries"] = libs
+    m["arguments"] = {"jvm": parent["arguments"].get("jvm", []) + child["arguments"].get("jvm", []),
+                      "game": parent["arguments"].get("game", []) + child["arguments"].get("game", [])}
+    m.pop("minecraftArguments", None)
+    return m
+
+
+# ---------------------------------------------------------------- аккаунты
+def offline_uuid(name):
+    d = bytearray(hashlib.md5(("OfflinePlayer:" + name).encode("utf-8")).digest())
+    d[6] = (d[6] & 0x0F) | 0x30
+    d[8] = (d[8] & 0x3F) | 0x80
+    return str(uuid.UUID(bytes=bytes(d)))
+
+
+def offline_account(name):
+    name = (name or "").strip()
+    if not re.match(r"^[A-Za-z0-9_]{3,16}$", name):
+        raise LauncherError("Ник: от 3 до 16 символов, только английские буквы, цифры и _.")
+    return {"type": "offline", "name": name, "uuid": offline_uuid(name), "token": "0"}
+
+
+class MicrosoftAuth:
+    """Вход через аккаунт Microsoft (код на экране). Нужен Client ID приложения Azure,
+    которому Mojang разрешила доступ к API Minecraft."""
+    TENANT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
+
+    def __init__(self, client_id, post=None, get=None):
+        self.client_id = (client_id or "").strip()
+        self.post = post or self._post
+        self.get = get or self._get
+
+    @staticmethod
+    def _post(url, data=None, js=None, headers=None):
+        h = {"User-Agent": UA, "Accept": "application/json"}
+        if js is not None:
+            body = json.dumps(js).encode("utf-8")
+            h["Content-Type"] = "application/json"
+        else:
+            body = urllib.parse.urlencode(data or {}).encode("utf-8")
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        h.update(headers or {})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h), timeout=60) as r:
+                return r.status, json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode("utf-8") or "{}")
+            except Exception:
+                return e.code, {}
+
+    @staticmethod
+    def _get(url, headers=None):
+        h = {"User-Agent": UA}
+        h.update(headers or {})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60) as r:
+                return r.status, json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            return e.code, {}
+
+    def start(self):
+        if not self.client_id:
+            raise LauncherError("Не указан Client ID. Его можно создать бесплатно, инструкция в README. Пока можно играть офлайн.")
+        st, d = self.post(self.TENANT + "/devicecode", data={"client_id": self.client_id, "scope": "XboxLive.signin offline_access"})
+        if st != 200 or "device_code" not in d:
+            raise LauncherError("Microsoft не дал код входа (%s). Проверь Client ID." % (d.get("error_description") or d.get("error") or st))
+        return d  # user_code, verification_uri, device_code, interval, expires_in
+
+    def wait(self, dev, sleep=time.sleep, now=time.time):
+        end = now() + int(dev.get("expires_in", 900))
+        interval = int(dev.get("interval", 5))
+        while now() < end:
+            sleep(interval)
+            st, d = self.post(self.TENANT + "/token", data={
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "client_id": self.client_id, "device_code": dev["device_code"]})
+            if st == 200 and "access_token" in d:
+                return self.finish(d)
+            err = d.get("error")
+            if err == "authorization_pending":
+                continue
+            if err == "slow_down":
+                interval += 5
+                continue
+            raise LauncherError("Вход не удался: %s" % (d.get("error_description") or err or st))
+        raise LauncherError("Время на вход вышло. Нажми «Войти» ещё раз.")
+
+    def refresh(self, refresh_token):
+        st, d = self.post(self.TENANT + "/token", data={"grant_type": "refresh_token", "client_id": self.client_id,
+                                                          "refresh_token": refresh_token, "scope": "XboxLive.signin offline_access"})
+        if st != 200 or "access_token" not in d:
+            raise LauncherError("Вход устарел, нажми «Войти через Microsoft» заново.")
+        return self.finish(d)
+
+    def finish(self, tok):
+        st, x = self.post("https://user.auth.xboxlive.com/user/authenticate", js={
+            "Properties": {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": "d=" + tok["access_token"]},
+            "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"})
+        if st != 200 or "Token" not in x:
+            raise LauncherError("Xbox не принял вход (%s)." % st)
+        uhs = x["DisplayClaims"]["xui"][0]["uhs"]
+        st, s = self.post("https://xsts.auth.xboxlive.com/xsts/authorize", js={
+            "Properties": {"SandboxId": "RETAIL", "UserTokens": [x["Token"]]},
+            "RelyingParty": "rp://api.minecraftservices.com/", "TokenType": "JWT"})
+        if st != 200 or "Token" not in s:
+            code = s.get("XErr")
+            if code == 2148916233:
+                raise LauncherError("У этого аккаунта Microsoft нет профиля Xbox. Создай его на xbox.com.")
+            if code == 2148916238:
+                raise LauncherError("Детский аккаунт: родитель должен добавить его в семью Microsoft.")
+            raise LauncherError("Xbox не выдал доступ (%s)." % (code or st))
+        st, m = self.post("https://api.minecraftservices.com/authentication/login_with_xbox",
+                          js={"identityToken": "XBL3.0 x=%s;%s" % (uhs, s["Token"])})
+        if st != 200 or "access_token" not in m:
+            raise LauncherError("Minecraft не принял вход (%s). Для этого Client ID Mojang должна разрешить доступ к API." % st)
+        st, p = self.get("https://api.minecraftservices.com/minecraft/profile", {"Authorization": "Bearer " + m["access_token"]})
+        if st == 404:
+            raise LauncherError("На этом аккаунте нет купленного Minecraft Java.")
+        if st != 200 or "id" not in p:
+            raise LauncherError("Не получил профиль игрока (%s)." % st)
+        raw = p["id"]
+        uid = str(uuid.UUID(raw)) if "-" not in raw else raw
+        return {"type": "microsoft", "name": p["name"], "uuid": uid, "token": m["access_token"],
+                "refresh": tok.get("refresh_token", ""), "expires": int(time.time()) + int(m.get("expires_in", 86000)) - 300}
+
+
+class Accounts:
+    def __init__(self, root):
+        self.path = os.path.join(root, "accounts.json")
+        self.data = {"selected": 0, "accounts": []}
+        try:
+            with io.open(self.path, encoding="utf-8") as f:
+                self.data = json.load(f)
+        except Exception:
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".part"
+        with io.open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.path)
+
+    @property
+    def list(self):
+        return self.data["accounts"]
+
+    def add(self, acc):
+        for i, a in enumerate(self.list):
+            if a["type"] == acc["type"] and a["name"].lower() == acc["name"].lower():
+                self.list[i] = acc
+                self.data["selected"] = i
+                self.save()
+                return
+        self.list.append(acc)
+        self.data["selected"] = len(self.list) - 1
+        self.save()
+
+    def current(self):
+        i = self.data.get("selected", 0)
+        return self.list[i] if 0 <= i < len(self.list) else None
+
+    def select(self, i):
+        if 0 <= i < len(self.list):
+            self.data["selected"] = i
+            self.save()
+
+    def remove(self, i):
+        if 0 <= i < len(self.list):
+            del self.list[i]
+            self.data["selected"] = 0
+            self.save()
+
+
+# ---------------------------------------------------------------- лаунчер
+class Launcher:
+    def __init__(self, root=None, fetch=None, log=print, progress=None, workers=12, retry_wait=1.0):
+        self.root = root or default_root()
+        self.fetch = fetch or http_get
+        self.log = log
+        self.progress = progress or (lambda done, total, label: None)
+        self.workers = workers
+        self.retry_wait = retry_wait
+        self.lib_dir = os.path.join(self.root, "libraries")
+        self.assets_dir = os.path.join(self.root, "assets")
+        self.versions_dir = os.path.join(self.root, "versions")
+        self.runtime_dir = os.path.join(self.root, "runtime")
+        self.inst_dir = os.path.join(self.root, "instances")
+        for d in (self.lib_dir, self.assets_dir, self.versions_dir, self.runtime_dir, self.inst_dir):
+            os.makedirs(d, exist_ok=True)
+
+    # ---- скачивание
+    def get(self, url):
+        last = None
+        for i in range(3):
+            try:
+                return self.fetch(url)
+            except Exception as e:
+                last = e
+                if i < 2:
+                    time.sleep(self.retry_wait * (i + 1))
+        raise LauncherError("Не скачалось: %s (%s)" % (url, last))
+
+    def get_json(self, url):
+        try:
+            return json.loads(self.get(url).decode("utf-8"))
+        except ValueError:
+            raise LauncherError("Сервер вернул не то, что ждали: " + url)
+
+    @staticmethod
+    def _ok(path, sha1, size):
+        try:
+            if not os.path.isfile(path):
+                return False
+            if sha1:
+                return sha1_file(path).lower() == sha1.lower()
+            if size:
+                return os.path.getsize(path) == int(size)
+            return os.path.getsize(path) > 0
+        except OSError:
+            return False
+
+    def download(self, url, path, sha1=None, size=None):
+        """Скачивает файл с проверкой. Целый файл не трогает. True если скачивали."""
+        if self._ok(path, sha1, size):
+            return False
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        err = ""
+        for attempt in range(3):
+            data = self.get(url)
+            if sha1 and hashlib.sha1(data).hexdigest().lower() != sha1.lower():
+                err = "не сошлась контрольная сумма"
+            elif size and len(data) != int(size):
+                err = "размер %d вместо %s" % (len(data), size)
+            elif not data:
+                err = "пустой файл"
+            else:
+                tmp = path + ".part"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+                return True
+            time.sleep(self.retry_wait * (attempt + 1))
+        raise LauncherError("Файл повреждается при скачивании (%s): %s" % (err, url))
+
+    def download_many(self, tasks, label):
+        """tasks: список (url, path, sha1, size)."""
+        total, done, lock = len(tasks), [0], threading.Lock()
+        errors = []
+
+        def one(t):
+            try:
+                self.download(*t)
+            except Exception as e:
+                errors.append(str(e))
+            with lock:
+                done[0] += 1
+                if done[0] % 20 == 0 or done[0] == total:
+                    self.progress(done[0], total, label)
+
+        self.progress(0, total, label)
+        with concurrent.futures.ThreadPoolExecutor(self.workers) as ex:
+            list(ex.map(one, tasks))
+        if errors:
+            raise LauncherError("%s: не скачалось %d файлов. Первая ошибка: %s" % (label, len(errors), errors[0]))
+
+    # ---- версии
+    def manifest(self):
+        return self.get_json(MANIFEST)
+
+    def release_versions(self, snapshots=False):
+        m = self.manifest()
+        return [v["id"] for v in m["versions"] if v["type"] == "release" or (snapshots and v["type"] == "snapshot")]
+
+    def vanilla_json(self, mc):
+        p = os.path.join(self.versions_dir, mc, mc + ".json")
+        if os.path.isfile(p):
+            try:
+                with io.open(p, encoding="utf-8") as f:
+                    return json.load(f)
+            except ValueError:
+                pass
+        ent = next((v for v in self.manifest()["versions"] if v["id"] == mc), None)
+        if not ent:
+            raise LauncherError("Такой версии Minecraft нет: " + mc)
+        data = self.get(ent["url"])
+        if ent.get("sha1") and hashlib.sha1(data).hexdigest() != ent["sha1"]:
+            raise LauncherError("Описание версии %s повреждено при скачивании, попробуй ещё раз." % mc)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+        return json.loads(data.decode("utf-8"))
+
+    def loader_profile(self, mc, loader):
+        """(id профиля, json) для Fabric или Quilt."""
+        if loader == "fabric":
+            base = FABRIC_META
+        elif loader == "quilt":
+            base = QUILT_META
+        else:
+            raise LauncherError("В этом лаунчере пока Fabric и Quilt (и чистая игра). Для Forge и NeoForge используй Prism.")
+        lst = self.get_json("%s/versions/loader/%s" % (base, urllib.parse.quote(mc)))
+        if not lst:
+            raise LauncherError("Для Minecraft %s нет %s. Выбери другую версию игры или загрузчик." % (mc, loader))
+        pick = None
+        for it in lst:
+            ver = (it.get("loader") or {}).get("version", "")
+            if ver and "beta" not in ver and "pre" not in ver and (it.get("loader") or {}).get("stable", True):
+                pick = ver
+                break
+        pick = pick or lst[0]["loader"]["version"]
+        prof = self.get_json("%s/versions/loader/%s/%s/profile/json" % (base, urllib.parse.quote(mc), urllib.parse.quote(pick)))
+        return prof["id"], prof
+
+    def resolve(self, mc, loader=None):
+        """Полное описание версии (с загрузчиком, если нужен). Файлы не качает."""
+        van = self.vanilla_json(mc)
+        if not loader or loader == "vanilla":
+            return normalize(van), mc
+        pid, prof = self.loader_profile(mc, loader)
+        p = os.path.join(self.versions_dir, pid, pid + ".json")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with io.open(p, "w", encoding="utf-8") as f:
+            json.dump(prof, f)
+        merged = merge_version(van, prof)
+        merged["id"] = pid
+        merged["_mc"] = mc
+        return merged, pid
+
+    # ---- установка
+    def lib_files(self, ver):
+        """[(url, путь, sha1, size, native?)] для библиотек этой системы."""
+        out = []
+        for lib in ver.get("libraries", []):
+            if not rules_ok(lib.get("rules")):
+                continue
+            dl = lib.get("downloads")
+            nat = (lib.get("natives") or {}).get(os_name())
+            if nat:
+                nat = nat.replace("${arch}", "64" if os_arch() != "x86" else "32")
+                c = ((dl or {}).get("classifiers") or {}).get(nat)
+                if c:
+                    out.append((c["url"], os.path.join(self.lib_dir, *c["path"].split("/")), c.get("sha1"), c.get("size"), lib))
+                elif not dl:
+                    rel = maven_path(lib["name"] + ":" + nat)
+                    out.append((lib.get("url", LIB_URL) + rel, os.path.join(self.lib_dir, *rel.split("/")), None, None, lib))
+            art = (dl or {}).get("artifact")
+            if art:
+                out.append((art["url"], os.path.join(self.lib_dir, *art["path"].split("/")), art.get("sha1"), art.get("size"), None))
+            elif not dl and not nat:
+                rel = maven_path(lib["name"])
+                out.append(((lib.get("url") or LIB_URL).rstrip("/") + "/" + rel, os.path.join(self.lib_dir, *rel.split("/")),
+                            lib.get("sha1"), lib.get("size"), None))
+        return out
+
+    def install_assets(self, ver, game_dir=None):
+        ai = ver.get("assetIndex")
+        if not ai:
+            return self.assets_dir
+        idx_path = os.path.join(self.assets_dir, "indexes", ai["id"] + ".json")
+        self.download(ai["url"], idx_path, ai.get("sha1"), ai.get("size"))
+        with io.open(idx_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        objs = meta.get("objects", {})
+        tasks, seen = [], set()
+        for name, o in objs.items():
+            h = o["hash"]
+            if h in seen:
+                continue
+            seen.add(h)
+            tasks.append((ASSET_URL + h[:2] + "/" + h, os.path.join(self.assets_dir, "objects", h[:2], h), h, o.get("size")))
+        self.log("Ресурсы игры: %d файлов (звуки, языки), готовые не качаются заново" % len(tasks))
+        self.download_many(tasks, "Ресурсы")
+        root = self.assets_dir
+        if meta.get("virtual") or meta.get("map_to_resources"):
+            dest = os.path.join(self.assets_dir, "virtual", "legacy") if meta.get("virtual") else os.path.join(game_dir or self.root, "resources")
+            for name, o in objs.items():
+                src = os.path.join(self.assets_dir, "objects", o["hash"][:2], o["hash"])
+                dst = os.path.join(dest, *name.split("/"))
+                if not os.path.isfile(dst):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copyfile(src, dst)
+            if meta.get("virtual"):
+                root = dest
+        return root
+
+    def java_platform(self):
+        n, a = os_name(), os_arch()
+        if n == "windows":
+            return {"x86_64": "windows-x64", "arm64": "windows-arm64", "x86": "windows-x86"}[a]
+        if n == "osx":
+            return "mac-os-arm64" if a == "arm64" else "mac-os"
+        return "linux-i386" if a == "x86" else "linux"
+
+    def ensure_java(self, ver):
+        """Путь к java: берём Java от Mojang (нужной версии), если не вышло, системную."""
+        jv = ver.get("javaVersion") or {"component": "jre-legacy", "majorVersion": 8}
+        comp = jv["component"]
+        try:
+            allj = self.get_json(JAVA_ALL)
+            lst = (allj.get(self.java_platform()) or {}).get(comp) or []
+            if lst:
+                man = self.get_json(lst[0]["manifest"]["url"])
+                base = os.path.join(self.runtime_dir, comp, self.java_platform(), comp)
+                tasks = []
+                for rel, f in man["files"].items():
+                    if f["type"] == "directory":
+                        os.makedirs(os.path.join(base, *rel.split("/")), exist_ok=True)
+                    elif f["type"] == "file":
+                        raw = f["downloads"]["raw"]
+                        tasks.append((raw["url"], os.path.join(base, *rel.split("/")), raw.get("sha1"), raw.get("size")))
+                self.log("Java %s: %d файлов" % (jv.get("majorVersion", ""), len(tasks)))
+                self.download_many(tasks, "Java")
+                for rel, f in man["files"].items():
+                    if f["type"] == "file" and f.get("executable") and os_name() != "windows":
+                        os.chmod(os.path.join(base, *rel.split("/")), 0o755)
+                for cand in ("bin/java.exe", "bin/java", "jre.bundle/Contents/Home/bin/java"):
+                    p = os.path.join(base, *cand.split("/"))
+                    if os.path.isfile(p):
+                        return p
+        except Exception as e:
+            self.log("Java от Mojang не скачалась (%s), пробую ту, что в системе" % e)
+        sysj = shutil.which("java")
+        if sysj:
+            return sysj
+        raise LauncherError("Не нашёл Java и не смог скачать. Проверь интернет и попробуй ещё раз.")
+
+    def install(self, mc, loader=None, game_dir=None):
+        """Скачивает всё нужное для запуска. Возвращает описание установки."""
+        self.log("Версия Minecraft %s%s" % (mc, (", " + loader) if loader and loader != "vanilla" else ""))
+        ver, vid = self.resolve(mc, loader)
+        cl = ver.get("downloads", {}).get("client")
+        if not cl:
+            raise LauncherError("У версии нет клиента для скачивания.")
+        jar = os.path.join(self.versions_dir, mc, mc + ".jar")
+        self.log("Игра (jar-файл)")
+        self.download(cl["url"], jar, cl.get("sha1"), cl.get("size"))
+        files = self.lib_files(ver)
+        self.log("Библиотеки: %d" % len(files))
+        self.download_many([(u, p, s, z) for u, p, s, z, _ in files], "Библиотеки")
+        ndir = os.path.join(self.versions_dir, vid, "natives")
+        for u, p, s, z, lib in files:
+            if lib is not None:
+                self._extract_natives(p, ndir, (lib.get("extract") or {}).get("exclude", []))
+        os.makedirs(ndir, exist_ok=True)
+        logcfg = None
+        lc = (ver.get("logging") or {}).get("client")
+        if lc and lc.get("file"):
+            f = lc["file"]
+            lp = os.path.join(self.assets_dir, "log_configs", f["id"])
+            try:
+                self.download(f["url"], lp, f.get("sha1"), f.get("size"))
+                logcfg = lc["argument"].replace("${path}", lp)
+            except LauncherError:
+                logcfg = None
+        assets_root = self.install_assets(ver, game_dir)
+        java = self.ensure_java(ver)
+        self.log("Всё скачано и проверено")
+        return {"version": ver, "id": vid, "mc": mc, "jar": jar, "libs": [p for u, p, s, z, lib in files if lib is None],
+                "natives": ndir, "assets_root": assets_root, "java": java, "logcfg": logcfg}
+
+    @staticmethod
+    def _extract_natives(jar, ndir, exclude):
+        os.makedirs(ndir, exist_ok=True)
+        try:
+            with zipfile.ZipFile(jar) as z:
+                for n in z.namelist():
+                    if n.endswith("/") or any(n.startswith(x) for x in exclude):
+                        continue
+                    dst = os.path.join(ndir, os.path.basename(n))
+                    if not os.path.exists(dst):
+                        with z.open(n) as s, open(dst, "wb") as d:
+                            shutil.copyfileobj(s, d)
+        except zipfile.BadZipFile:
+            raise LauncherError("Библиотека повреждена: " + jar)
+
+    # ---- запуск
+    def command(self, inst, account, game_dir, mem_mb=4096, extra_jvm=None, user_type=None):
+        ver = inst["version"]
+        sep = ";" if os_name() == "windows" else ":"
+        cp = []
+        for p in inst["libs"]:
+            if p not in cp:
+                cp.append(p)
+        cp.append(inst["jar"])
+        ut = user_type or ("msa" if account["type"] == "microsoft" else "legacy")
+        vars_ = {
+            "auth_player_name": account["name"], "version_name": inst["id"], "game_directory": game_dir,
+            "assets_root": inst["assets_root"], "assets_index_name": (ver.get("assetIndex") or {}).get("id", ""),
+            "auth_uuid": account["uuid"],
+            "auth_access_token": account["token"], "clientid": "", "auth_xuid": "", "user_type": ut,
+            "version_type": ver.get("type", "release"), "natives_directory": inst["natives"],
+            "launcher_name": LAUNCHER_NAME, "launcher_version": LAUNCHER_VERSION, "classpath": sep.join(cp),
+            "classpath_separator": sep, "library_directory": self.lib_dir, "user_properties": "{}",
+            "game_assets": inst["assets_root"], "auth_session": "token:%s:%s" % (account["token"], account["uuid"]),
+        }
+
+        def sub(s):
+            s = re.sub(r"\$\{(\w+)\}", lambda m: str(vars_.get(m.group(1), "")), s)
+            return s
+
+        def expand(items):
+            out = []
+            for it in items:
+                if isinstance(it, str):
+                    out.append(sub(it))
+                elif rules_ok(it.get("rules"), {}):
+                    v = it.get("value")
+                    out += [sub(x) for x in (v if isinstance(v, list) else [v])]
+            return out
+
+        jvm = expand(ver["arguments"].get("jvm", []))
+        game = expand(ver["arguments"].get("game", []))
+        if "-cp" not in jvm and "-classpath" not in jvm:
+            jvm += ["-cp", vars_["classpath"]]
+        if not any(a.startswith("-Djava.library.path") for a in jvm):
+            jvm.append("-Djava.library.path=" + inst["natives"])
+        head = ["-Xmx%dM" % mem_mb, "-Xms256M"] + (extra_jvm or [])
+        if inst.get("logcfg"):
+            head.append(inst["logcfg"])
+        game = [g for g in game if g != ""]
+        return [inst["java"]] + head + jvm + [ver["mainClass"]] + game
+
+    def launch(self, inst, account, game_dir, mem_mb=4096, on_line=None, popen=None):
+        os.makedirs(game_dir, exist_ok=True)
+        cmd = self.command(inst, account, game_dir, mem_mb)
+        kw = {"cwd": game_dir, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "close_fds": True}
+        if os_name() == "windows":
+            kw["creationflags"] = NO_WINDOW
+        proc = (popen or subprocess.Popen)(cmd, **kw)
+        if on_line is not None and proc.stdout is not None:
+            def pump():
+                for line in iter(proc.stdout.readline, b""):
+                    try:
+                        on_line(line.decode("utf-8", "replace").rstrip())
+                    except Exception:
+                        pass
+            threading.Thread(target=pump, daemon=True).start()
+        return proc
+
+
+# ---------------------------------------------------------------- сборки (экземпляры)
+def safe_name(n):
+    n = re.sub(r'[\\/:*?"<>|]', "", (n or "").strip()).strip(". ")
+    return n or "Моя сборка"
+
+
+class Instances:
+    def __init__(self, inst_dir):
+        self.dir = inst_dir
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def game_dir(self, name):
+        return os.path.join(self.path(name), "minecraft")
+
+    def mods_dir(self, name):
+        return os.path.join(self.game_dir(name), "mods")
+
+    def list(self):
+        out = []
+        for n in sorted(os.listdir(self.dir)) if os.path.isdir(self.dir) else []:
+            p = os.path.join(self.dir, n, "instance.json")
+            if os.path.isfile(p):
+                try:
+                    with io.open(p, encoding="utf-8") as f:
+                        d = json.load(f)
+                    d["name"] = n
+                    out.append(d)
+                except ValueError:
+                    pass
+        return out
+
+    def create(self, name, mc, loader="fabric", mem=4096):
+        name = safe_name(name)
+        base, n = name, 2
+        while os.path.exists(self.path(name)):
+            name = "%s (%d)" % (base, n)
+            n += 1
+        os.makedirs(self.mods_dir(name))
+        meta = {"mc": mc, "loader": loader or "vanilla", "mem": mem, "created": int(time.time())}
+        with io.open(os.path.join(self.path(name), "instance.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+        return name
+
+    def update(self, name, **kw):
+        p = os.path.join(self.path(name), "instance.json")
+        with io.open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        d.update(kw)
+        with io.open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+
+    def mods(self, name):
+        d = self.mods_dir(name)
+        return sorted(f for f in os.listdir(d) if f.lower().endswith(".jar")) if os.path.isdir(d) else []
+
+    def remove_mod(self, name, filename):
+        if os.path.basename(filename) != filename:
+            raise LauncherError("Странное имя файла.")
+        p = os.path.join(self.mods_dir(name), filename)
+        if os.path.isfile(p):
+            os.remove(p)
+
+    def delete(self, name):
+        p = os.path.abspath(self.path(name))
+        if os.path.dirname(p) != os.path.abspath(self.dir) or not os.path.isfile(os.path.join(p, "instance.json")):
+            raise LauncherError("Это не сборка лаунчера, не удаляю.")
+        shutil.rmtree(p)
