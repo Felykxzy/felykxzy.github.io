@@ -19,7 +19,8 @@ class FakeNet(P.Net):
 net = FakeNet("")
 
 with tempfile.TemporaryDirectory() as td:
-    app = Z.App(root=td, net_factory=lambda: net)
+    def offline(url): raise IOError("нет сети в тесте")
+    app = Z.App(root=td, net_factory=lambda: net, launcher_fetch=offline)
     srv, url, token = Z.serve(app, open_window=False)
     base = url.split("?")[0]
     def call(path, data=None, tok=token, host=None):
