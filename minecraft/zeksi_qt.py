@@ -1013,9 +1013,10 @@ class LibraryPage(QWidget):
         q = self.q.text().strip().lower()
         while self.hero_holder.count():
             it = self.hero_holder.takeAt(0)
-            if it.widget():
-                it.widget().setParent(None)
-                it.widget().deleteLater()
+            wd = it.widget()
+            if wd:
+                wd.setParent(None)
+                wd.deleteLater()
         items = self.insts
         self.empty.setVisible(not items)
         self.cap.setVisible(bool(items))
@@ -1496,9 +1497,10 @@ class MainWindow(QMainWindow):
     def update_quick(self):
         while self.quick_l.count():
             it = self.quick_l.takeAt(0)
-            if it.widget():
-                it.widget().setParent(None)
-                it.widget().deleteLater()
+            wd = it.widget()
+            if wd:
+                wd.setParent(None)
+                wd.deleteLater()
         for m in self.st["instances"][:12]:
             b = btn(("● " if m["running"] else "    ") + m["name"], "quick", lambda n=m["name"]: self.open_instance(n))
             b.setProperty("active", "true" if self.view == "instance" and m["name"] == self.cur else "false")
