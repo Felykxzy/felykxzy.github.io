@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Zeksi Launcher: движок приложения. Запускает локальный сервер (только для этого компьютера) и открывает окно
 с красивым интерфейсом из папки launcher-ui. Окно: Edge/Chrome в режиме приложения, если их нет, обычный браузер."""
+import mc_extras as X
+import mc_packs as K
 import json
 import os
 import secrets
@@ -37,6 +39,8 @@ class App:
         self.prog = {"done": 0, "total": 0, "label": ""}
         self.busy = ""
         self.games = {}          # имя сборки -> процесс
+        self.crash = {}          # имя сборки -> разбор последнего вылета
+        self.stopped = set()
         self.gamelog = {}
         self.cf_cache = {}
         self.updates = {}
@@ -106,7 +110,7 @@ class App:
         insts = []
         for i in self.I.list():
             insts.append({"name": i["name"], "mc": i["mc"], "loader": i["loader"], "mem": i.get("mem", 4096), "jvm_args": i.get("jvm_args", ""), "mods": len(self.I.mods(i["name"])),
-                          "last": i.get("last_played", 0), "created": i.get("created", 0), "running": self.running(i["name"])})
+                          "last": i.get("last_played", 0), "played": int(i.get("played", 0)), "created": i.get("created", 0), "running": self.running(i["name"])})
         s = self.A.data.get("selected", 0)
         accs = [{"i": n, "name": a["name"], "type": a["type"], "selected": n == s} for n, a in enumerate(self.A.list)]
         c = self.cfg
@@ -142,7 +146,10 @@ class App:
         bdir = os.path.join(self.I.path(name), "backups")
         backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
         return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name),
-                "log": self.gamelog.get(name, [])[-300:], "running": self.running(name)}
+                "log": self.gamelog.get(name, [])[-300:], "running": self.running(name),
+                "played": int(m.get("played", 0)), "crash": self.crash.get(name), "servers": self._safe_servers(name),
+                "shaders": X.list_packs(self.I.game_dir(name), "shader"), "resourcepacks": X.list_packs(self.I.game_dir(name), "resourcepack"),
+                "mem_hint": X.suggest_mem(len(mods), shaders=bool(X.list_packs(self.I.game_dir(name), "shader")))}
 
     # ---- действия
     def create(self, a):
@@ -161,10 +168,11 @@ class App:
                                      self.log, key, self.cfg.get("ai_model", ""))
             self.cfg.update(mc=mcv, loader=loader)
             P.save_cfg(self.cfg)
+            self.I.update(n, mem=X.suggest_mem(len(self.I.mods(n))))
             return n
         return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» готова. Нажми «Играть»: игра скачается при первом запуске." % n)
 
-    def play(self, name):
+    def play(self, name, join=None):
         if self.running(name):
             raise C.LauncherError("Эта сборка уже запущена.")
         self.meta(name)
@@ -178,11 +186,50 @@ class App:
         def fn():
             auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
             self.L.workers = int(self.cfg.get("workers", 12) or 12)
-            proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen, opts=self.cfg)
+            opts = dict(self.cfg)
+            if join:
+                opts["join"] = join
+            t0 = time.time()
+            proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen, opts=opts)
             self.games[name] = proc
-            self.I.update(name, last_played=int(time.time()))
+            self.crash.pop(name, None)
+            self.I.update(name, last_played=int(t0))
+            threading.Thread(target=self._watch, args=(name, proc, t0), daemon=True).start()
             return name
         return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n)
+
+    def _watch(self, name, proc, t0):
+        """Ждём конец игры: считаем время и разбираем вылет."""
+        try:
+            code = proc.wait() if hasattr(proc, "wait") else proc.poll()
+        except Exception:
+            return
+        secs = int(time.time() - t0)
+        try:
+            m = self.meta(name)
+            self.I.update(name, played=int(m.get("played", 0)) + secs)
+        except Exception:
+            pass
+        if code not in (0, None) and name not in self.stopped and secs > 3:
+            text = "\n".join(self.gamelog.get(name, [])[-200:]) + "\n" + X.newest_crash_text(self.I.game_dir(name), t0)
+            self.crash[name] = {"exit": code, "causes": X.analyze_crash(text, code), "at": int(time.time())}
+            self.log("Игра «%s» закрылась с ошибкой (код %s)" % (name, code), "err")
+        self.stopped.discard(name)
+        self.touch()
+
+    def stop(self, name):
+        p = self.games.get(name)
+        if not (p and p.poll() is None):
+            raise C.LauncherError("Эта сборка не запущена.")
+        self.stopped.add(name)
+        p.terminate()
+
+        def killer():
+            time.sleep(6)
+            if p.poll() is None:
+                p.kill()
+        threading.Thread(target=killer, daemon=True).start()
+        self.log("Игра «%s» останавливается" % name)
 
     def search(self, q):
         name = q.get("instance", "")
@@ -296,6 +343,88 @@ class App:
             os.replace(path + ".part", path)
             return os.path.basename(path)
         return self.job("Копия миров", fn, lambda n: "Копия миров сохранена: %s" % n)
+
+    # ---- импорт и экспорт
+    def import_pack(self, path):
+        if not os.path.isfile(path):
+            raise C.LauncherError("Файл не найден: %s" % path)
+        return self.job("Импортирую сборку", lambda: K.import_pack(path, self.I, self.net_factory(), self.log),
+                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
+
+    def export_pack(self, name, path, worlds=False):
+        self.meta(name)
+        return self.job("Упаковываю сборку", lambda: K.export_pack(self.I, self.L, name, path, self.log, bool(worlds)),
+                        lambda p: "Готово: %s" % p)
+
+    def smart_mem(self, name):
+        n = len(self.I.mods(name))
+        v = X.suggest_mem(n, shaders=bool(X.list_packs(self.I.game_dir(name), "shader")))
+        self.I.update(name, mem=v)
+        self.touch()
+        return {"mem": v}
+
+    # ---- серверы
+    def _safe_servers(self, name):
+        try:
+            return self.servers(name)
+        except C.LauncherError:
+            return []
+
+    def servers(self, name, ping=False):
+        self.meta(name)
+        return [{"name": s["name"], "ip": s["ip"]} for s in X.read_servers(os.path.join(self.I.game_dir(name), "servers.dat"))]
+
+    def server_add(self, name, sname, ip):
+        self.meta(name)
+        X.split_addr(ip)
+        p = os.path.join(self.I.game_dir(name), "servers.dat")
+        lst = X.read_servers(p)
+        if any(s["ip"] == ip.strip() for s in lst):
+            raise C.LauncherError("Такой сервер уже есть в списке.")
+        lst.append({"name": (sname or ip).strip(), "ip": ip.strip()})
+        X.write_servers(p, lst)
+        self.touch()
+
+    def server_remove(self, name, ip):
+        self.meta(name)
+        p = os.path.join(self.I.game_dir(name), "servers.dat")
+        X.write_servers(p, [s for s in X.read_servers(p) if s["ip"] != ip])
+        self.touch()
+
+    def server_ping(self, ip):
+        return X.ping(ip)
+
+    # ---- шейдеры и ресурспаки
+    def pack_search(self, q):
+        m = self.meta(q["instance"])
+        return X.search_packs(self.net_factory(), q["kind"], m["mc"], q.get("q", "").strip(), int(q.get("offset", 0)))
+
+    def pack_add(self, name, kind, pid, title):
+        m = self.meta(name)
+        return self.job("Скачиваю", lambda: X.install_pack(self.net_factory(), kind, m["mc"], pid, title, self.I.game_dir(name)),
+                        lambda fn: "Добавлено: %s" % fn)
+
+    def pack_remove(self, name, kind, fn):
+        self.meta(name)
+        X.remove_pack(self.I.game_dir(name), kind, fn)
+        self.touch()
+
+    # ---- скин
+    def skin(self):
+        auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
+        acc = ZL.refresh_account(self.A, auth)
+        png, var = X.skin_of(acc)
+        return {"png": png, "variant": var, "type": acc["type"], "name": acc["name"]}
+
+    def skin_set(self, path, variant="classic"):
+        auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
+        acc = ZL.refresh_account(self.A, auth)
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except IOError:
+            raise C.LauncherError("Не получилось открыть файл со скином.")
+        X.upload_skin(acc, data, variant)
 
     def open_folder(self, name, sub=""):
         self.meta(name)

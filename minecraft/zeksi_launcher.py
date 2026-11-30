@@ -39,6 +39,9 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
         game += ["--fullscreen"]
     elif o.get("win_w") and o.get("win_h"):
         game += ["--width", str(int(o["win_w"])), "--height", str(int(o["win_h"]))]
+    if o.get("join"):
+        import mc_extras as X
+        game += X.join_args(meta["mc"], o["join"])
     return L.launch(inst, acc, gd, meta.get("mem", 4096), on_line, popen, extra_jvm=jvm, extra_game=game)
 
 
