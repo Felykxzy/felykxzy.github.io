@@ -26,7 +26,7 @@ jobs:
           python test_extras.py > ../t5.log 2>&1 || { echo "::error title=test_extras::$(tail -c 1200 ../t5.log | tr '\n' '|')"; exit 1; }
           python test_app2.py > ../t6.log 2>&1 || { echo "::error title=test_app2::$(tail -c 1200 ../t6.log | tr '\n' '|')"; exit 1; }
           python test_update.py > ../t7.log 2>&1 || { echo "::error title=test_update::$(tail -c 1200 ../t7.log | tr '\n' '|')"; exit 1; }
-python test_more.py > ../t8.log 2>&1 || { echo "::error title=test_more::$(tail -c 1200 ../t8.log | tr '\n' '|')"; exit 1; }
+          python test_more.py > ../t8.log 2>&1 || { echo "::error title=test_more::$(tail -c 1200 ../t8.log | tr '\n' '|')"; exit 1; }
           python test_modpack.py > ../t2.log 2>&1 || { echo "::error title=test_modpack::$(tail -c 1200 ../t2.log | tr '\n' '|')"; exit 1; }
       - name: Родное окно Qt (проверка без экрана)
         run: |
