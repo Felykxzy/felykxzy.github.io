@@ -1720,6 +1720,22 @@ def selftest():
     return 0
 
 
+def hard_exit(code):
+    """Выход без разборки Qt (на Windows она иногда падает уже после закрытия окна)."""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), int(code))
+        except Exception:
+            pass
+    os._exit(int(code))
+
+
 def main():
     if "--selftest" in sys.argv:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1740,19 +1756,18 @@ def main():
                 f.write(msg + "\n")
         else:
             print(msg)
-        sys.stdout.flush()
-        os._exit(code)
+        hard_exit(code)
     if "--shots" in sys.argv:
         i = sys.argv.index("--shots")
         out = sys.argv[i + 1] if len(sys.argv) > i + 1 else "shots"
         lang = sys.argv[i + 2] if len(sys.argv) > i + 2 else "ru"
         theme = sys.argv[i + 3] if len(sys.argv) > i + 3 else "dark"
-        sys.exit(shots(out, lang, theme))
+        hard_exit(shots(out, lang, theme))
     qa = start_qt(sys.argv)
     app = make_app()
     w = build_window(qa, app)
     w.show()
-    sys.exit(qa.exec())
+    hard_exit(qa.exec())
 
 
 if __name__ == "__main__":
