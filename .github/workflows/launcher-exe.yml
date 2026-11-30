@@ -27,8 +27,9 @@ jobs:
         run: |
           python -m pip install PySide6 pyinstaller pillow > pip.log 2>&1 || { echo "::error title=pip::$(tail -c 800 pip.log | tr '\n' '|')"; exit 1; }
           python minecraft/test_i18n.py
-          python minecraft/zeksi_qt.py --selftest > qt.log 2>&1 || { echo "::error title=qt-selftest::$(tail -c 1800 qt.log | tr '\n' '|')"; exit 1; }
-          tail -3 qt.log
+          export ZEKSI_SELFTEST_LOG="$PWD/qt-self.txt"
+          python minecraft/zeksi_qt.py --selftest > qt.log 2>&1 || { echo "::error title=qt-selftest::$(tail -c 700 qt.log | tr '\n' '|') LOG: $(tail -c 700 qt-self.txt | tr '\n' '|') FAULT: $(tail -c 900 qt-self.txt.fault | tr '\n' '|')"; exit 1; }
+          cat qt-self.txt
       - name: Сборка приложения
         run: |
           python minecraft/make_icon.py launcher-installer/zeksi.ico

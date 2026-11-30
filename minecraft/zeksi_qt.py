@@ -18,7 +18,7 @@ import zeksi_app as ENG  # noqa: E402
 from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
 
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
-from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
+from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QRadialGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
                            QShortcut, QDesktopServices, QPolygonF)
 from PySide6.QtCore import QUrl  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,  # noqa: E402
@@ -263,7 +263,9 @@ def hsl(h, s, l, a=1.0):
 
 
 def paint_cover(p, w, h, name):
+    """Мягкая обложка: небо, солнце и холмы. У каждого названия своя."""
     p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     s = max(w / 240.0, h / 120.0)
     p.translate((w - 240 * s) / 2.0, (h - 120 * s) / 2.0)
     p.scale(s, s)
@@ -273,28 +275,41 @@ def paint_cover(p, w, h, name):
     g = QLinearGradient(0, 0, 0, 120)
     g.setColorAt(0, hsl(hue, .58, .16))
     g.setColorAt(1, hsl(hue + 38, .66, .40))
-    p.fillRect(QRectF(-2, -2, 244, 124), QBrush(g))
-    sx = 30 + int(r() * 170)
-    sy = 14 + int(r() * 26)
-    p.setBrush(QColor(255, 246, 214, 36))
-    p.drawRect(QRectF(sx - 6, sy - 6, 34, 34))
-    p.setBrush(QColor(255, 246, 214, 235))
-    p.drawRect(QRectF(sx, sy, 22, 22))
+    p.fillRect(QRectF(-4, -4, 248, 128), QBrush(g))
+    cx = 30 + int(r() * 170) + 11
+    cy = 14 + int(r() * 26) + 11
+    glow = QRadialGradient(cx, cy, 52)
+    glow.setColorAt(0, QColor(255, 240, 200, 130))
+    glow.setColorAt(1, QColor(255, 240, 200, 0))
+    p.fillRect(QRectF(cx - 52, cy - 52, 104, 104), QBrush(glow))
+    p.setBrush(QColor(255, 246, 214, 240))
+    p.drawEllipse(QPointF(cx, cy), 11, 11)
     for _ in range(14):
-        x = int(r() * 240 / 4) * 4
-        y = int(r() * 44 / 4) * 4
+        x = r() * 240
+        y = r() * 44
         a = .25 + r() * .5
         p.setBrush(QColor(255, 255, 255, int(a * 255)))
-        p.drawRect(QRectF(x, y, 2, 2))
+        p.drawEllipse(QPointF(x, y), 1.0, 1.0)
     layers = [(hsl(hue + 12, .40, .26), 62, .9), (hsl(hue + 22, .44, .19), 78, .95), (hsl(hue + 8, .38, .11), 96, 1.0)]
     for col, base, op in layers:
         y = base + int(r() * 10)
-        col.setAlphaF(op)
-        p.setBrush(col)
-        for x in range(0, 240, 12):
+        pts = []
+        for x in range(0, 264, 12):
             y += (int(r() * 3) - 1) * 6
             y = max(base - 14, min(base + 14, y))
-            p.drawRect(QRectF(x, y, 12, 130 - y))
+            pts.append((float(x), float(y)))
+        path = QPainterPath()
+        path.moveTo(pts[0][0] - 12, pts[0][1])
+        for i in range(1, len(pts)):
+            mx, my = (pts[i - 1][0] + pts[i][0]) / 2.0, (pts[i - 1][1] + pts[i][1]) / 2.0
+            path.quadTo(QPointF(pts[i - 1][0], pts[i - 1][1]), QPointF(mx, my))
+        path.lineTo(pts[-1][0], pts[-1][1])
+        path.lineTo(pts[-1][0], 130)
+        path.lineTo(pts[0][0] - 12, 130)
+        path.closeSubpath()
+        col.setAlphaF(op)
+        p.setBrush(col)
+        p.drawPath(path)
     p.restore()
 
 
@@ -999,6 +1014,7 @@ class LibraryPage(QWidget):
         while self.hero_holder.count():
             it = self.hero_holder.takeAt(0)
             if it.widget():
+                it.widget().setParent(None)
                 it.widget().deleteLater()
         items = self.insts
         self.empty.setVisible(not items)
@@ -1481,6 +1497,7 @@ class MainWindow(QMainWindow):
         while self.quick_l.count():
             it = self.quick_l.takeAt(0)
             if it.widget():
+                it.widget().setParent(None)
                 it.widget().deleteLater()
         for m in self.st["instances"][:12]:
             b = btn(("● " if m["running"] else "    ") + m["name"], "quick", lambda n=m["name"]: self.open_instance(n))
@@ -1689,7 +1706,10 @@ def selftest():
                 pump(qa, 2)
                 assert not d.grab().isNull()
                 d.close()
-            Palette(w).show()
+            pal = Palette(w)
+            pal.show()
+            pump(qa, 2)
+            pal.close()
             w.toast("test", "ok")
             pump(qa, 3)
             assert not w.grab().isNull()
@@ -1702,6 +1722,12 @@ def main():
     if "--selftest" in sys.argv:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         logp = os.environ.get("ZEKSI_SELFTEST_LOG")
+        try:
+            import faulthandler
+            fh = open((logp or "faults") + ".fault", "w")
+            faulthandler.enable(fh)
+        except Exception:
+            pass
         try:
             code = selftest()
             msg = "ok"
