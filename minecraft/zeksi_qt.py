@@ -1701,7 +1701,19 @@ def selftest():
 def main():
     if "--selftest" in sys.argv:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        sys.exit(selftest())
+        logp = os.environ.get("ZEKSI_SELFTEST_LOG")
+        try:
+            code = selftest()
+            msg = "ok"
+        except BaseException:  # noqa
+            code, msg = 1, traceback.format_exc()
+        if logp:
+            with open(logp, "w", encoding="utf-8") as f:
+                f.write(msg + "\n")
+        else:
+            print(msg)
+        sys.stdout.flush()
+        os._exit(code)
     if "--shots" in sys.argv:
         i = sys.argv.index("--shots")
         out = sys.argv[i + 1] if len(sys.argv) > i + 1 else "shots"

@@ -36,10 +36,14 @@ jobs:
           du -sh dist/ZeksiLauncher
       - name: Проверка, что собранное приложение запускается
         shell: pwsh
+        timeout-minutes: 6
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          $p = Start-Process -FilePath dist\ZeksiLauncher\ZeksiLauncher.exe -ArgumentList "--selftest" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Write-Host "::error title=selftest::приложение завершилось с кодом $($p.ExitCode)"; exit 1 }
+          $env:ZEKSI_SELFTEST_LOG = "$PWD\selftest.txt"
+          $p = Start-Process -FilePath dist\ZeksiLauncher\ZeksiLauncher.exe -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Host "::error title=selftest::завис больше 4 минут"; exit 1 }
+          if (Test-Path selftest.txt) { Get-Content selftest.txt -Tail 20 }
+          if ($p.ExitCode -ne 0) { $t = if (Test-Path selftest.txt) { (Get-Content selftest.txt -Tail 12) -join "|" } else { "нет лога" }; Write-Host "::error title=selftest::код $($p.ExitCode): $t"; exit 1 }
       - name: Установщик
         shell: pwsh
         run: |
