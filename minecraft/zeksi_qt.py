@@ -1729,8 +1729,17 @@ def hard_exit(code):
         pass
     if sys.platform == "win32":
         try:
+            import faulthandler
+            faulthandler.disable()
+        except Exception:
+            pass
+        try:
             import ctypes
-            ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), int(code))
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            k.TerminateProcess(k.GetCurrentProcess(), int(code))
         except Exception:
             pass
     os._exit(int(code))
