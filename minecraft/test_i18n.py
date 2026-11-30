@@ -7,7 +7,7 @@ import zeksi_modpack as P
 
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "zeksi_qt.py"), encoding="utf-8").read()
 used = {k for k in re.findall(r'\bT\("([^"]+)"', src) if not k.endswith("_") and "%" not in k}
-used |= {"g_" + k for _, k in P.GENRE_LABELS if k} | {"size_%d" % v for _, v in P.SIZES} | {"theme_dark", "theme_light", "theme_system"}
+used |= {"g_" + k for _, k in P.GENRE_LABELS if k} | {"size_%d" % v for _, v in P.SIZES} | {"theme_dark", "theme_light", "theme_system", "crash_oom", "crash_java_version", "crash_graphics", "crash_duplicate"}
 for lang, d in I.TR.items():
     miss = sorted(used - set(d))
     assert not miss, "нет перевода (%s): %s" % (lang, miss)

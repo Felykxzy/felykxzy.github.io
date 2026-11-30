@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabe
                                QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QListWidget, QListWidgetItem,
                                QStackedWidget, QDialog, QFormLayout, QProgressBar, QMessageBox, QFileDialog, QSizePolicy,
                                QDialogButtonBox, QInputDialog)
+from PySide6.QtGui import QImage  # noqa: E402
 
 OFFLINE = bool(os.environ.get("ZEKSI_OFFLINE"))
 
@@ -221,6 +222,59 @@ def ago(t):
         return T("h_ago", d // 3600)
     k = d // 86400
     return T("yesterday") if k == 1 else T("d_ago", k)
+
+
+def dur(sec):
+    m = int(sec) // 60
+    if m < 1:
+        return T("dur_lt_min")
+    h, mm = divmod(m, 60)
+    return T("dur_h_m", h, mm) if h else T("dur_m", mm)
+
+
+def crash_lines(c):
+    out = []
+    for x in (c or {}).get("causes", []):
+        k = x.get("code")
+        if k == "mod_requires":
+            out.append(T("crash_mod_requires", x.get("mod", ""), x.get("dep", "")))
+        elif k == "mixin":
+            out.append(T("crash_mixin", x.get("mod", "")))
+        elif k == "missing_class":
+            out.append(T("crash_missing_class", x.get("cls", "")))
+        elif k in ("oom", "java_version", "graphics", "duplicate"):
+            out.append(T("crash_" + k))
+        else:
+            out.append(T("crash_unknown", x.get("exit")))
+    return out
+
+
+def skin_front(img, slim):
+    """Вид скина спереди (как в Prism): голова, тело, руки, ноги и второй слой."""
+    S = 10
+    pm = QPixmap(16 * S, 32 * S)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    tall = img.height() >= 64
+
+    def blit(sx, sy, w, h, dx, dy):
+        p.drawImage(QRectF(dx * S, dy * S, w * S, h * S), img, QRectF(sx, sy, w, h))
+    aw = 3 if slim else 4
+    blit(8, 8, 8, 8, 4, 0)
+    blit(20, 20, 8, 12, 4, 8)
+    blit(44, 20, aw, 12, 4 - aw, 8)
+    blit(36, 52, aw, 12, 12, 8) if tall else blit(44, 20, aw, 12, 12, 8)
+    blit(4, 20, 4, 12, 4, 20)
+    blit(20, 52, 4, 12, 8, 20) if tall else blit(4, 20, 4, 12, 8, 20)
+    if tall:
+        blit(40, 8, 8, 8, 4, 0)
+        blit(20, 36, 8, 12, 4, 8)
+        blit(44, 36, aw, 12, 4 - aw, 8)
+        blit(52, 52, aw, 12, 12, 8)
+        blit(4, 36, 4, 12, 4, 20)
+        blit(4, 52, 4, 12, 8, 20)
+    p.end()
+    return pm
 
 
 def loader_name(l):
@@ -565,9 +619,11 @@ class ResultRow(QFrame):
 
 
 class CatalogTab(QWidget):
-    def __init__(self, win):
+    def __init__(self, win, kind="mod"):
         super().__init__()
         self.win, self.name, self.offset, self.total, self.token, self.loaded = win, "", 0, 0, 0, False
+        self.kind = kind
+        self.added = set()
         self.icons = {}
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 4, 0, 0)
@@ -584,8 +640,9 @@ class CatalogTab(QWidget):
         self.q.setPlaceholderText(T("search_mods"))
         self.q.setClearButtonEnabled(True)
         top.addWidget(self.q, 1)
-        top.addWidget(self.genre)
-        top.addWidget(self.src)
+        if kind == "mod":
+            top.addWidget(self.genre)
+            top.addWidget(self.src)
         v.addLayout(top)
         self.hint = lab("", "muted")
         v.addWidget(self.hint)
@@ -633,14 +690,14 @@ class CatalogTab(QWidget):
         self.token += 1
         tok = self.token
         q = {"instance": self.name, "q": self.q.text(), "source": self.src.currentText(), "genre": self.genre.currentData() or "",
-             "offset": self.offset}
+             "offset": self.offset, "kind": self.kind}
         self.hint.setText(T("searching"))
         self.more.hide()
 
         def ok(r):
             if tok != self.token:
                 return
-            have = {m["title"].lower() for m in self.win.app.instance(self.name)["mods"]}
+            have = {m["title"].lower() for m in self.win.app.instance(self.name)["mods"]} if self.kind == "mod" else set(self.added)
             for it in r["items"]:
                 row = ResultRow(it, it.get("title", "").lower() in have, self.add, self.icons)
                 li = QListWidgetItem()
@@ -654,15 +711,151 @@ class CatalogTab(QWidget):
         def err(e):
             if tok == self.token:
                 self.hint.setText(str(e))
-        run_async(lambda: self.win.app.search(q), ok, err)
+        run_async(lambda: self.win.app.search(q) if self.kind == "mod" else self.win.app.pack_search(q), ok, err)
 
     def add(self, it, b):
         try:
-            self.win.app.add_mod({"instance": self.name, "source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+            if self.kind == "mod":
+                self.win.app.add_mod({"instance": self.name, "source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+            else:
+                self.win.app.pack_add(self.name, self.kind, it["id"], it.get("title", ""))
+                self.added.add(it.get("title", "").lower())
             b.setEnabled(False)
             b.setText(T("adding"))
         except Exception as e:  # noqa
             self.win.toast(str(e), "err")
+
+
+class PacksTab(QWidget):
+    """Шейдеры или ресурспаки: каталог Modrinth и список установленного."""
+
+    def __init__(self, win, kind):
+        super().__init__()
+        self.win, self.kind, self.name = win, kind, ""
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(16)
+        self.catalog = CatalogTab(win, kind)
+        h.addWidget(self.catalog, 3)
+        side = QVBoxLayout()
+        side.setContentsMargins(0, 4, 0, 0)
+        self.cap = lab("", "h3")
+        side.addWidget(self.cap)
+        self.files = QListWidget()
+        side.addWidget(self.files, 1)
+        side.addWidget(btn(T("remove_selected"), "danger", self.remove))
+        side.addWidget(btn(T("open_folder_pack"), "", lambda: win.guard(lambda: win.app.open_folder(self.name, self.kind))))
+        box = QWidget()
+        box.setFixedWidth(260)
+        box.setLayout(side)
+        h.addWidget(box)
+
+    def set_instance(self, name):
+        self.name = name
+        self.catalog.set_instance(name)
+
+    def set_data(self, files):
+        self.cap.setText(T("installed_n", len(files)))
+        self.files.clear()
+        for f in files:
+            self.files.addItem(f["file"])
+
+    def remove(self):
+        it = self.files.currentItem()
+        if not it:
+            self.win.toast(T("pick_mod"), "")
+            return
+        self.win.guard(lambda: self.win.app.pack_remove(self.name, self.kind, it.text()))
+
+
+class ServersTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.name, self.servers = win, "", []
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 4, 0, 0)
+        r = QHBoxLayout()
+        r.addWidget(btn(T("srv_add"), "primary", self.add))
+        r.addWidget(btn(T("srv_refresh"), "", self.ping_all))
+        r.addStretch(1)
+        r.addWidget(btn(T("srv_remove"), "danger", self.remove))
+        self.join_b = btn("▶  " + T("srv_join"), "primary", self.join)
+        r.addWidget(self.join_b)
+        v.addLayout(r)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([T("srv_name"), T("srv_addr"), T("srv_status"), T("srv_ping")])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        hh = self.table.horizontalHeader()
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        v.addWidget(self.table, 1)
+        self.hint = lab(T("srv_hint"), "muted", True)
+        v.addWidget(self.hint)
+
+    def set_instance(self, name):
+        self.name = name
+
+    def set_data(self, servers):
+        old = [s["ip"] for s in self.servers]
+        self.servers = servers
+        if old == [s["ip"] for s in servers] and self.table.rowCount() == len(servers):
+            return
+        self.table.setRowCount(len(servers))
+        for i, s in enumerate(servers):
+            self.table.setItem(i, 0, QTableWidgetItem(s["name"]))
+            self.table.setItem(i, 1, QTableWidgetItem(s["ip"]))
+            self.table.setItem(i, 2, QTableWidgetItem("…" if not OFFLINE else "—"))
+            self.table.setItem(i, 3, QTableWidgetItem(""))
+        if not OFFLINE:
+            self.ping_all()
+
+    def ping_all(self):
+        for i, s in enumerate(self.servers):
+            ip = s["ip"]
+
+            def ok(r, i=i, ip=ip):
+                if i < self.table.rowCount() and self.table.item(i, 1) and self.table.item(i, 1).text() == ip:
+                    self.table.item(i, 2).setText(T("srv_online", r["online"], r["max"]))
+                    self.table.item(i, 3).setText("%d ms" % r["ms"])
+                    self.table.item(i, 0).setToolTip(r.get("motd", ""))
+
+            def err(e, i=i, ip=ip):
+                if i < self.table.rowCount() and self.table.item(i, 1) and self.table.item(i, 1).text() == ip:
+                    self.table.item(i, 2).setText(T("srv_offline"))
+                    self.table.item(i, 3).setText("")
+            run_async(lambda ip=ip: self.win.app.server_ping(ip), ok, err)
+
+    def cur(self):
+        r = self.table.currentRow()
+        return self.servers[r] if 0 <= r < len(self.servers) else None
+
+    def add(self):
+        n, ok = QInputDialog.getText(self, T("srv_add"), T("srv_name_q"))
+        if not ok:
+            return
+        a, ok = QInputDialog.getText(self, T("srv_add"), T("srv_addr_q"))
+        if ok and a.strip():
+            self.win.guard(lambda: self.win.app.server_add(self.name, n.strip(), a.strip()))
+
+    def remove(self):
+        s = self.cur()
+        if not s:
+            self.win.toast(T("srv_pick"), "")
+            return
+        self.win.guard(lambda: self.win.app.server_remove(self.name, s["ip"]))
+
+    def join(self):
+        s = self.cur()
+        if not s:
+            self.win.toast(T("srv_pick"), "")
+            return
+        self.win.play(self.name, s["ip"])
 
 
 # ============================================================== страница сборки
@@ -691,12 +884,33 @@ class InstancePage(QWidget):
         self.play_b = btn("▶  " + T("play"), "primary", self.play)
         self.play_b.setMinimumWidth(150)
         acts.addWidget(self.play_b)
+        self.stop_b = btn("■  " + T("stop"), "danger", self.stop)
+        self.stop_b.hide()
+        acts.addWidget(self.stop_b)
         acts.addWidget(btn(T("folder"), "", self.folder))
+        acts.addWidget(btn(T("export"), "", self.export, T("export_tip")))
         acts.addWidget(btn(T("delete"), "danger", self.delete))
         acts.addStretch(1)
         tcol.addLayout(acts)
         head.addLayout(tcol, 1)
         v.addLayout(head)
+        self.crash_box = QFrame()
+        self.crash_box.setObjectName("panel")
+        self.crash_box.setStyleSheet("#panel{border-color:%s;}" % PAL["dark"]["danger"])
+        cb = QVBoxLayout(self.crash_box)
+        cb.setContentsMargins(16, 12, 16, 12)
+        cb.setSpacing(4)
+        self.crash_title = lab(T("crash_title"), "h3")
+        self.crash_text = lab("", "", True)
+        cb.addWidget(self.crash_title)
+        cb.addWidget(self.crash_text)
+        cr = QHBoxLayout()
+        cr.addWidget(btn(T("crash_log"), "small", lambda: self.tabs.setCurrentIndex(6)))
+        cr.addWidget(btn(T("crash_more_mem"), "small", self.more_mem))
+        cr.addStretch(1)
+        cb.addLayout(cr)
+        self.crash_box.hide()
+        v.addWidget(self.crash_box)
         self.tabs = QTabWidget()
         v.addWidget(self.tabs, 1)
         # моды
@@ -734,6 +948,12 @@ class InstancePage(QWidget):
         # каталог
         self.catalog = CatalogTab(win)
         self.tabs.addTab(self.catalog, T("tab_catalog"))
+        self.shaders = PacksTab(win, "shader")
+        self.tabs.addTab(self.shaders, T("tab_shaders"))
+        self.rpacks = PacksTab(win, "resourcepack")
+        self.tabs.addTab(self.rpacks, T("tab_resourcepacks"))
+        self.servers_tab = ServersTab(win)
+        self.tabs.addTab(self.servers_tab, T("tab_servers"))
         # миры
         t3 = QWidget()
         l3 = QVBoxLayout(t3)
@@ -771,9 +991,16 @@ class InstancePage(QWidget):
         self.mem.setMinimumWidth(180)
         self.jvm = QLineEdit()
         self.jvm.setPlaceholderText("-XX:+UseG1GC")
-        form.addRow(T("memory"), self.mem)
+        mrow = QHBoxLayout()
+        mrow.addWidget(self.mem)
+        self.mem_b = btn(T("mem_auto"), "small", self.auto_mem)
+        mrow.addWidget(self.mem_b)
+        mrow.addStretch(1)
+        form.addRow(T("memory"), mrow)
         form.addRow(T("jvm_args"), self.jvm)
         l5.addLayout(form)
+        self.mem_hint = lab("", "muted", True)
+        l5.addWidget(self.mem_hint)
         l5.addWidget(lab(T("inst_settings_hint"), "muted", True))
         l5.addWidget(btn(T("save"), "primary", self.save_settings), 0, Qt.AlignmentFlag.AlignLeft)
         l5.addStretch(1)
@@ -783,6 +1010,9 @@ class InstancePage(QWidget):
     def load(self, name, tab=0):
         self.name = name
         self.catalog.set_instance(name)
+        self.shaders.set_instance(name)
+        self.rpacks.set_instance(name)
+        self.servers_tab.set_instance(name)
         self.tabs.setCurrentIndex(tab)
         self.refresh(first=True)
 
@@ -796,7 +1026,16 @@ class InstancePage(QWidget):
             return
         m = d["meta"]
         self.title.set_full(m["name"])
-        self.sub.setText("%s · Minecraft %s" % (loader_name(m["loader"]), m["mc"]))
+        self.sub.setText("%s · Minecraft %s%s" % (loader_name(m["loader"]), m["mc"], (" · " + T("played", dur(d["played"]))) if d.get("played") else ""))
+        self.stop_b.setVisible(d["running"])
+        cl = crash_lines(d.get("crash")) if d.get("crash") and not d["running"] else []
+        self.crash_box.setVisible(bool(cl))
+        if cl:
+            self.crash_text.setText("\n".join("• " + x for x in cl))
+        self.shaders.set_data(d.get("shaders", []))
+        self.rpacks.set_data(d.get("resourcepacks", []))
+        self.servers_tab.set_data(d.get("servers", []))
+        self.mem_hint.setText(T("mem_hint", d.get("mem_hint", 4096)))
         if self.cover_w is None or self.cover_w.name != m["name"]:
             if self.cover_w is not None:
                 self.cover_w.setParent(None)
@@ -852,6 +1091,26 @@ class InstancePage(QWidget):
             if self.win.guard(lambda: self.win.app.delete(self.name)) is not None:
                 self.win.toast(T("deleted"), "ok")
                 self.win.go_library()
+
+    def stop(self):
+        self.win.guard(lambda: self.win.app.stop(self.name))
+
+    def export(self):
+        p, _ = QFileDialog.getSaveFileName(self, T("export"), os.path.join(os.path.expanduser("~"), self.name + ".mrpack"), "Modrinth (*.mrpack)")
+        if p:
+            if not p.lower().endswith(".mrpack"):
+                p += ".mrpack"
+            self.win.guard(lambda: self.win.app.export_pack(self.name, p))
+
+    def auto_mem(self):
+        r = self.win.guard(lambda: self.win.app.smart_mem(self.name))
+        if r:
+            self.mem.setValue(int(r["mem"]))
+            self.win.toast(T("mem_set", r["mem"]), "ok")
+
+    def more_mem(self):
+        self.tabs.setCurrentIndex(7)
+        self.mem.setValue(min(32768, self.mem.value() + 2048))
 
     def check_upd(self):
         self.win.guard(lambda: self.win.app.check_updates(self.name))
@@ -983,6 +1242,7 @@ class LibraryPage(QWidget):
         self.q.setFixedWidth(260)
         self.q.textChanged.connect(self.render)
         top.addWidget(self.q)
+        top.addWidget(btn(T("import"), "", win.import_dialog, T("import_tip")))
         top.addWidget(btn("+  " + T("new_inst"), "primary", win.go_create))
         v.addLayout(top)
         sc = QScrollArea()
@@ -1040,6 +1300,60 @@ class LibraryPage(QWidget):
             c.play.connect(lambda n=m["name"]: self.win.play(n))
             cards.append(c)
         self.grid.set_items(cards)
+
+
+class SkinDialog(QDialog):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(T("skin"))
+        self.setMinimumSize(420, 520)
+        v = QVBoxLayout(self)
+        self.who = lab("", "h2")
+        v.addWidget(self.who)
+        self.pic = QLabel(T("loading"))
+        self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pic.setMinimumHeight(340)
+        v.addWidget(self.pic, 1)
+        self.note = lab("", "muted", True)
+        v.addWidget(self.note)
+        row = QHBoxLayout()
+        self.var = QComboBox()
+        self.var.addItem(T("skin_classic"), "classic")
+        self.var.addItem(T("skin_slim"), "slim")
+        row.addWidget(self.var)
+        self.apply_b = btn(T("skin_pick"), "primary", self.pick)
+        row.addWidget(self.apply_b, 1)
+        v.addLayout(row)
+        self.acc = None
+        if OFFLINE:
+            self.pic.setText("—")
+            return
+        run_async(win.app.skin, self.loaded, lambda e: self.note.setText(str(e)))
+
+    def loaded(self, r):
+        self.acc = r
+        self.who.setText(r["name"])
+        ms = r["type"] == "microsoft"
+        self.apply_b.setEnabled(ms)
+        self.var.setEnabled(ms)
+        self.note.setText("" if ms else T("skin_offline_note"))
+        img = QImage.fromData(r["png"]) if r.get("png") else QImage()
+        if img.isNull():
+            self.pic.setText(T("skin_none"))
+            return
+        self.var.setCurrentIndex(1 if r.get("variant") == "slim" else 0)
+        self.pic.setPixmap(skin_front(img, r.get("variant") == "slim").scaled(self.pic.width(), 340, Qt.AspectRatioMode.KeepAspectRatio,
+                                                                           Qt.TransformationMode.FastTransformation))
+
+    def pick(self):
+        p, _ = QFileDialog.getOpenFileName(self, T("skin_pick"), "", "PNG (*.png)")
+        if not p:
+            return
+        v = self.var.currentData()
+        if self.win.guard(lambda: self.win.app.skin_set(p, v)) is not None:
+            self.win.toast(T("skin_done"), "ok")
+            run_async(self.win.app.skin, self.loaded, lambda e: self.note.setText(str(e)))
 
 
 # ============================================================== настройки (как в Prism)
@@ -1203,6 +1517,7 @@ class SettingsDialog(QDialog):
         r.addWidget(btn(T("acc_ms"), "primary", self.acc_ms))
         r.addWidget(btn(T("acc_use"), "", self.acc_select))
         r.addWidget(btn(T("acc_remove"), "danger", self.acc_remove))
+        r.addWidget(btn(T("skin"), "", lambda: SkinDialog(self.win).exec()))
         v.addLayout(r)
         v.addWidget(lab(T("acc_hint"), "muted", True))
         self.fill_accounts()
@@ -1346,6 +1661,7 @@ class MainWindow(QMainWindow):
         self.seq, self.rev, self.running, self.cur = 0, -1, set(), ""
         self.hidden_for_game = False
         self.setWindowTitle("Torchlight")
+        self.setAcceptDrops(True)
         self.setWindowIcon(app_icon())
         self.resize(1240, 800)
         self.setMinimumSize(920, 620)
@@ -1537,6 +1853,7 @@ class MainWindow(QMainWindow):
         else:
             self.bar.hide()
         run = set(e["running"])
+        self._prev_run = set(self.running)
         if run != self.running:
             started = run - self.running
             self.running = run
@@ -1545,6 +1862,10 @@ class MainWindow(QMainWindow):
             if started and self.app.cfg.get("hide_on_play"):
                 self.hidden_for_game = True
                 self.showMinimized()
+            for n in (started_prev := getattr(self, "_prev_run", set())) - run:
+                c = self.app.crash.get(n)
+                if c and c.get("causes"):
+                    self.toast(T("crash_toast", n, crash_lines(c)[0]), "err")
             if not run and self.hidden_for_game:
                 self.hidden_for_game = False
                 self.showNormal()
@@ -1580,13 +1901,32 @@ class MainWindow(QMainWindow):
         b.exec()
         return b.clickedButton() is y
 
-    def play(self, name):
+    def play(self, name, join=None):
         if not self.st["accounts"]:
             self.toast(T("need_account"), "err")
             self.open_settings(4)
             return
-        if self.guard(lambda: self.app.play(name)) is not None:
+        if self.guard(lambda: self.app.play(name, join)) is not None:
             self.toast(T("preparing", name), "")
+
+    def import_dialog(self):
+        p, _ = QFileDialog.getOpenFileName(self, T("import"), "", T("import_filter") + " (*.mrpack *.zip)")
+        if p:
+            self.import_file(p)
+
+    def import_file(self, p):
+        if self.guard(lambda: self.app.import_pack(p)) is not None:
+            self.toast(T("importing"), "")
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith((".mrpack", ".zip")) for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for u in e.mimeData().urls():
+            if u.toLocalFile().lower().endswith((".mrpack", ".zip")):
+                self.import_file(u.toLocalFile())
+                break
 
     def toggle_console(self):
         self.console.setVisible(not self.console.isVisible())
@@ -1675,8 +2015,13 @@ def shots(outdir, lang="ru", theme="dark"):
     w.p_inst.tabs.setCurrentIndex(1)
     pump(qa, 40)
     snap("3-catalog")
-    w.p_inst.tabs.setCurrentIndex(4)
+    w.p_inst.tabs.setCurrentIndex(7)
     snap("4-instance-settings")
+    w.p_inst.tabs.setCurrentIndex(4)
+    snap("4b-servers")
+    w.p_inst.tabs.setCurrentIndex(2)
+    pump(qa, 30)
+    snap("4c-shaders")
     w.go_create()
     snap("5-create")
     for i, nm in enumerate(("6-set-general", "7-set-java", "8-set-minecraft", "9-set-downloads", "10-set-accounts", "11-set-services")):
@@ -1710,7 +2055,7 @@ def selftest():
             w.show()
             pump(qa, 4)
             w.open_instance("Выживание с магией")
-            for t in range(5):
+            for t in range(8):
                 w.p_inst.tabs.setCurrentIndex(t)
                 pump(qa, 2)
             w.go_create()

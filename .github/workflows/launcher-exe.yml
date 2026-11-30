@@ -1,7 +1,7 @@
 name: Torchlight — установщик для Windows
 on:
   push:
-    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
+    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/mc_packs.py","minecraft/mc_extras.py","minecraft/test_packs.py","minecraft/test_extras.py","minecraft/test_app2.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -22,6 +22,9 @@ jobs:
         run: |
           python test_core.py > ../t1.log 2>&1 || { echo "::error title=test_core::$(tail -c 1200 ../t1.log | tr '\n' '|')"; exit 1; }
           python test_app.py > ../t3.log 2>&1 || { echo "::error title=test_app::$(tail -c 1200 ../t3.log | tr '\n' '|')"; exit 1; }
+          python test_packs.py > ../t4.log 2>&1 || { echo "::error title=test_packs::$(tail -c 1200 ../t4.log | tr '\n' '|')"; exit 1; }
+          python test_extras.py > ../t5.log 2>&1 || { echo "::error title=test_extras::$(tail -c 1200 ../t5.log | tr '\n' '|')"; exit 1; }
+          python test_app2.py > ../t6.log 2>&1 || { echo "::error title=test_app2::$(tail -c 1200 ../t6.log | tr '\n' '|')"; exit 1; }
           python test_modpack.py > ../t2.log 2>&1 || { echo "::error title=test_modpack::$(tail -c 1200 ../t2.log | tr '\n' '|')"; exit 1; }
       - name: Родное окно Qt (проверка без экрана)
         run: |

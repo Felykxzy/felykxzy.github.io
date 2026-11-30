@@ -428,7 +428,8 @@ class App:
 
     def open_folder(self, name, sub=""):
         self.meta(name)
-        d = self.I.game_dir(name) if sub != "backups" else os.path.join(self.I.path(name), "backups")
+        d = {"backups": os.path.join(self.I.path(name), "backups"), "shader": os.path.join(self.I.game_dir(name), "shaderpacks"),
+             "resourcepack": os.path.join(self.I.game_dir(name), "resourcepacks")}.get(sub) or self.I.game_dir(name)
         os.makedirs(d, exist_ok=True)
         try:
             if os.name == "nt":
