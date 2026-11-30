@@ -1630,6 +1630,13 @@ def build_window(qa, app):
     return MainWindow(app)
 
 
+def say(*a):
+    try:
+        print(*a)
+    except Exception:
+        pass
+
+
 def pump(qa, n=6):
     for _ in range(n):
         qa.processEvents()
@@ -1676,7 +1683,7 @@ def shots(outdir, lang="ru", theme="dark"):
     w.toast(T("saved"), "ok")
     pm = w.grab()
     pm.save(os.path.join(outdir, "12-toast.png"))
-    print("снимки:", ", ".join(names))
+    say("снимки:", ", ".join(names))
     return 0
 
 
@@ -1716,7 +1723,7 @@ def selftest():
             pump(qa, 3)
             assert not w.grab().isNull()
             w.close()
-    print("окно Qt: все страницы и настройки открываются (ru, uk, en; тёмная и светлая)")
+    say("окно Qt: все страницы и настройки открываются (ru, uk, en; тёмная и светлая)")
     return 0
 
 
@@ -1764,7 +1771,7 @@ def main():
             with open(logp, "w", encoding="utf-8") as f:
                 f.write(msg + "\n")
         else:
-            print(msg)
+            say(msg)
         hard_exit(code)
     if "--shots" in sys.argv:
         i = sys.argv.index("--shots")
