@@ -76,7 +76,7 @@ QListWidget::item:selected, QTableWidget::item:selected { background: @raised; c
 QHeaderView::section { background: @surf; color: @muted; border: none; border-bottom: 1px solid @line; padding: 8px 10px; font-weight: 600; }
 QTabWidget::pane { border: none; top: 8px; }
 QTabBar { background: transparent; }
-QTabBar::tab { background: transparent; color: @muted; padding: 9px 16px; margin-right: 4px; border-bottom: 2px solid transparent; font-weight: 600; }
+QTabBar::tab { background: transparent; color: @muted; padding: 9px 11px; margin-right: 2px; border-bottom: 2px solid transparent; font-weight: 600; }
 QTabBar::tab:selected { color: @accent; border-bottom: 2px solid @accent; }
 QTabBar::tab:hover { color: @ink; }
 QScrollBar:vertical { background: transparent; width: 11px; margin: 2px; }
@@ -638,7 +638,7 @@ class CatalogTab(QWidget):
             if key:
                 self.genre.addItem(T("g_" + key), key)
         self.q = QLineEdit()
-        self.q.setPlaceholderText(T("search_mods"))
+        self.q.setPlaceholderText(T("search_mods") if kind == "mod" else T("search_packs"))
         self.q.setClearButtonEnabled(True)
         top.addWidget(self.q, 1)
         if kind == "mod":
@@ -913,6 +913,7 @@ class InstancePage(QWidget):
         self.crash_box.hide()
         v.addWidget(self.crash_box)
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(False)
         v.addWidget(self.tabs, 1)
         # моды
         t1 = QWidget()

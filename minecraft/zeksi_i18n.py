@@ -5,6 +5,7 @@ LANGS = [("ru", "Русский"), ("uk", "Українська"), ("en", "Engli
 _cur = ["ru"]
 
 RU = {
+    "search_packs": "Найти…",
     "update_available": "Есть обновление",
     "update_toast": "Вышла новая версия Torchlight. Нажми «Есть обновление» слева внизу.",
     "update_ask": "Установить обновление? Окно закроется и откроется снова. Сборки и миры останутся на месте.",
@@ -212,6 +213,7 @@ RU = {
 }
 
 UK = {
+    "search_packs": "Знайти…",
     "update_available": "Є оновлення",
     "update_toast": "Вийшла нова версія Torchlight. Натисни «Є оновлення» ліворуч унизу.",
     "update_ask": "Встановити оновлення? Вікно закриється і відкриється знову. Збірки та світи залишаться на місці.",
@@ -419,6 +421,7 @@ UK = {
 }
 
 EN = {
+    "search_packs": "Search…",
     "update_available": "Update available",
     "update_toast": "A new Torchlight version is out. Click \"Update available\" at the bottom left.",
     "update_ask": "Install the update? The window closes and opens again. Your instances and worlds stay.",
