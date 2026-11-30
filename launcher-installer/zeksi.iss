@@ -37,4 +37,4 @@ Name: "{autoprograms}\Torchlight"; Filename: "{app}\Torchlight.exe"
 Name: "{autodesktop}\Torchlight"; Filename: "{app}\Torchlight.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Torchlight.exe"; Description: "{cm:RunNow}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Torchlight.exe"; Description: "{cm:RunNow}"; Flags: nowait postinstall

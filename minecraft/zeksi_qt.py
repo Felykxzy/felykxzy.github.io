@@ -15,6 +15,7 @@ if BASE not in sys.path:
 import mc_core as C  # noqa: E402
 import zeksi_modpack as P  # noqa: E402
 import zeksi_app as ENG  # noqa: E402
+import mc_update as UPD  # noqa: E402
 from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
 
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
@@ -1426,6 +1427,8 @@ class SettingsDialog(QDialog):
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.s.get("theme", "dark"))))
         self.hide_play = QCheckBox(T("hide_on_play"))
         self.hide_play.setChecked(bool(self.s.get("hide_on_play")))
+        self.upd_check = QCheckBox(T("update_check"))
+        self.upd_check.setChecked(bool(self.s.get("update_check", True)))
         self.show_console = QCheckBox(T("show_console"))
         self.show_console.setChecked(bool(self.s.get("show_console", True)))
         row = QHBoxLayout()
@@ -1437,6 +1440,7 @@ class SettingsDialog(QDialog):
         f.addRow(T("data_folder"), row)
         f.addRow("", self.hide_play)
         f.addRow("", self.show_console)
+        f.addRow("", self.upd_check)
         return w
 
     def p_java(self):
@@ -1589,7 +1593,7 @@ class SettingsDialog(QDialog):
 
     def apply(self):
         d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "hide_on_play": self.hide_play.isChecked(),
-             "show_console": self.show_console.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
+             "show_console": self.show_console.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
              "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
              "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
              "ms_client_id": self.ms_id.text().strip()}
@@ -1666,7 +1670,10 @@ class MainWindow(QMainWindow):
         self.resize(1240, 800)
         self.setMinimumSize(920, 620)
         self.toasts = Toasts(self)
+        self.upd_info = None
         self.build()
+        if not OFFLINE and app.cfg.get("update_check", True):
+            QTimer.singleShot(3000, self.check_update)
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
         self.timer = QTimer(self)
@@ -1713,6 +1720,10 @@ class MainWindow(QMainWindow):
         self.quick_l.setSpacing(2)
         sv.addLayout(self.quick_l)
         sv.addStretch(1)
+        self.upd_b = btn("⬆   " + T("update_available"), "nav", self.do_update)
+        self.upd_b.setStyleSheet("QPushButton{color:%s;font-weight:700;}" % PAL["dark"]["accent"])
+        self.upd_b.setVisible(bool(getattr(self, "upd_info", None)))
+        sv.addWidget(self.upd_b)
         self.acc_b = btn("", "nav", lambda: self.open_settings(4))
         sv.addWidget(self.acc_b)
         sv.addWidget(btn("⚙   " + T("settings"), "nav", self.open_settings))
@@ -1927,6 +1938,39 @@ class MainWindow(QMainWindow):
             if u.toLocalFile().lower().endswith((".mrpack", ".zip")):
                 self.import_file(u.toLocalFile())
                 break
+
+    def check_update(self):
+        def ok(info):
+            if info:
+                self.upd_info = info
+                self.upd_b.show()
+                self.toast(T("update_toast"), "")
+        run_async(UPD.check, ok)
+
+    def do_update(self):
+        info = self.upd_info
+        if not info:
+            return
+        if not info.get("auto"):
+            QDesktopServices.openUrl(QUrl(UPD.PAGE))
+            return
+        if not self.ask(T("update_ask"), T("update_install")):
+            return
+        self.toast(T("update_downloading"), "")
+        self.upd_b.setEnabled(False)
+
+        def work():
+            path = UPD.download(info)
+            return path
+
+        def ok(path):
+            UPD.run_installer(path)
+            hard_exit(0)
+
+        def err(e):
+            self.upd_b.setEnabled(True)
+            self.toast(str(e), "err")
+        run_async(work, ok, err)
 
     def toggle_console(self):
         self.console.setVisible(not self.console.isVisible())

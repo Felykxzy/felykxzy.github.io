@@ -1,7 +1,7 @@
 name: Torchlight — установщик для Windows
 on:
   push:
-    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/mc_packs.py","minecraft/mc_extras.py","minecraft/test_packs.py","minecraft/test_extras.py","minecraft/test_app2.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
+    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/mc_packs.py","minecraft/mc_extras.py","minecraft/test_packs.py","minecraft/test_extras.py","minecraft/test_app2.py","minecraft/mc_update.py","minecraft/test_update.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -25,6 +25,7 @@ jobs:
           python test_packs.py > ../t4.log 2>&1 || { echo "::error title=test_packs::$(tail -c 1200 ../t4.log | tr '\n' '|')"; exit 1; }
           python test_extras.py > ../t5.log 2>&1 || { echo "::error title=test_extras::$(tail -c 1200 ../t5.log | tr '\n' '|')"; exit 1; }
           python test_app2.py > ../t6.log 2>&1 || { echo "::error title=test_app2::$(tail -c 1200 ../t6.log | tr '\n' '|')"; exit 1; }
+          python test_update.py > ../t7.log 2>&1 || { echo "::error title=test_update::$(tail -c 1200 ../t7.log | tr '\n' '|')"; exit 1; }
           python test_modpack.py > ../t2.log 2>&1 || { echo "::error title=test_modpack::$(tail -c 1200 ../t2.log | tr '\n' '|')"; exit 1; }
       - name: Родное окно Qt (проверка без экрана)
         run: |
@@ -35,6 +36,7 @@ jobs:
           cat qt-self.txt
       - name: Сборка приложения
         run: |
+          echo "BUILD_ID = '${GITHUB_SHA}'" > minecraft/build_info.py
           python minecraft/make_icon.py launcher-installer/zeksi.ico
           python -m PyInstaller --noconfirm --onedir --windowed --icon launcher-installer/zeksi.ico --name Torchlight --paths minecraft --distpath dist --workpath build --specpath . minecraft/zeksi_qt.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
           du -sh dist/Torchlight
@@ -61,10 +63,73 @@ jobs:
         with:
           name: torchlight-setup
           path: installer-out/Torchlight-Setup.exe
-      - name: Release
-        if: github.ref == 'refs/heads/main'
+
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Системные библиотеки (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon0 libfontconfig1 libglib2.0-0 libdbus-1-3 libxcb-cursor0 libgl1 > apt.log 2>&1 || { echo "::error title=apt::$(tail -c 600 apt.log | tr '\n' '|')"; exit 1; }
+      - name: Тесты и проверка окна
         run: |
-          gh release delete launcher --yes --cleanup-tag || true
-          gh release create launcher installer-out/Torchlight-Setup.exe --title "Torchlight (установщик для Windows)" --notes "Скачай Torchlight-Setup.exe и запусти. Установка без прав администратора."
+          python -m pip install PySide6 pyinstaller pillow > pip.log 2>&1 || { echo "::error title=pip::$(tail -c 800 pip.log | tr '\n' '|')"; exit 1; }
+          cd minecraft
+          for t in test_core test_app test_packs test_extras test_app2 test_update test_modpack test_i18n; do python $t.py > ../$t.log 2>&1 || { echo "::error title=$t::$(tail -c 1000 ../$t.log | tr '\n' '|')"; exit 1; }; done
+          cd ..
+          export QT_QPA_PLATFORM=offscreen ZEKSI_SELFTEST_LOG="$PWD/qt-self.txt"
+          python minecraft/zeksi_qt.py --selftest > qt.log 2>&1 || { for f in qt-self.txt qt-self.txt.fault qt.log; do echo "::error title=$f::$(tail -n 6 $f 2>/dev/null | tr '\n' '|' | tr -d '%' | cut -c1-900)"; done; exit 1; }
+          cat qt-self.txt
+      - name: Сборка приложения
+        run: |
+          echo "BUILD_ID = '${GITHUB_SHA}'" > minecraft/build_info.py
+          python -m PyInstaller --noconfirm --onedir --windowed --name Torchlight --paths minecraft --distpath dist --workpath build --specpath . minecraft/zeksi_qt.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
+          ls dist
+      - name: Проверка собранного приложения
+        run: |
+          export QT_QPA_PLATFORM=offscreen ZEKSI_SELFTEST_LOG="$PWD/self2.txt"
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN=dist/Torchlight.app/Contents/MacOS/Torchlight; else BIN=dist/Torchlight/Torchlight; fi
+          "$BIN" --selftest || { echo "::error title=selftest::$(tail -n 8 self2.txt 2>/dev/null | tr '\n' '|' | cut -c1-900)"; exit 1; }
+          cat self2.txt
+      - name: Упаковка
+        run: |
+          mkdir -p out
+          if [ "$RUNNER_OS" = "macOS" ]; then ditto -c -k --sequesterRsrc --keepParent dist/Torchlight.app out/Torchlight-mac.zip; else tar -czf out/Torchlight-linux.tar.gz -C dist Torchlight; fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: torchlight-${{ runner.os }}
+          path: out/*
+
+  release:
+    needs: [build, unix]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Релиз
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la out
+          gh release delete launcher --yes --cleanup-tag || true
+          gh release create launcher out/* --title "Torchlight (Windows, Mac, Linux)" --notes "Windows: скачай Torchlight-Setup.exe и запусти (без прав администратора). Mac: Torchlight-mac.zip, открывай правой кнопкой, Открыть. Linux: Torchlight-linux.tar.gz, запускай файл Torchlight внутри папки. build: ${{ github.sha }}"

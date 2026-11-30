@@ -5,6 +5,12 @@ LANGS = [("ru", "Русский"), ("uk", "Українська"), ("en", "Engli
 _cur = ["ru"]
 
 RU = {
+    "update_available": "Есть обновление",
+    "update_toast": "Вышла новая версия Torchlight. Нажми «Есть обновление» слева внизу.",
+    "update_ask": "Установить обновление? Окно закроется и откроется снова. Сборки и миры останутся на месте.",
+    "update_install": "Обновить",
+    "update_downloading": "Скачиваю обновление…",
+    "update_check": "Проверять обновления при запуске",
     "crash_log": "Открыть журнал",
     "crash_missing_class": "Не хватает части игры или мода (%s). Обычно это мод для другой версии игры или не хватает мода-библиотеки.",
     "crash_mixin": "Мод «%s» не подошёл к этой версии игры. Убери его или поставь версию, которая подходит.",
@@ -206,6 +212,12 @@ RU = {
 }
 
 UK = {
+    "update_available": "Є оновлення",
+    "update_toast": "Вийшла нова версія Torchlight. Натисни «Є оновлення» ліворуч унизу.",
+    "update_ask": "Встановити оновлення? Вікно закриється і відкриється знову. Збірки та світи залишаться на місці.",
+    "update_install": "Оновити",
+    "update_downloading": "Завантажую оновлення…",
+    "update_check": "Перевіряти оновлення під час запуску",
     "crash_log": "Відкрити журнал",
     "crash_missing_class": "Не вистачає частини гри або моду (%s). Зазвичай це мод для іншої версії гри або немає моду-бібліотеки.",
     "crash_mixin": "Мод «%s» не підійшов до цієї версії гри. Прибери його або поставь версію, що підходить.",
@@ -407,6 +419,12 @@ UK = {
 }
 
 EN = {
+    "update_available": "Update available",
+    "update_toast": "A new Torchlight version is out. Click \"Update available\" at the bottom left.",
+    "update_ask": "Install the update? The window closes and opens again. Your instances and worlds stay.",
+    "update_install": "Update",
+    "update_downloading": "Downloading the update…",
+    "update_check": "Check for updates on start",
     "crash_log": "Open the log",
     "crash_missing_class": "A game or mod part is missing (%s). Usually a mod for another game version or a missing library mod.",
     "crash_mixin": "The mod \"%s\" does not fit this game version. Remove it or install a matching version.",

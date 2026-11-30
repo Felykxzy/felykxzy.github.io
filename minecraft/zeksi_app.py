@@ -118,7 +118,7 @@ class App:
                 "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
                 "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
                 "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
-                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True))},
+                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
                 "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
 
@@ -500,7 +500,7 @@ class App:
         for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
             if a.get(k):
                 self.cfg[k] = max(lo, min(hi, int(a[k])))
-        for k in ("fullscreen", "hide_on_play", "show_console"):
+        for k in ("fullscreen", "hide_on_play", "show_console", "update_check"):
             if k in a:
                 self.cfg[k] = bool(a[k])
         P.save_cfg(self.cfg)
