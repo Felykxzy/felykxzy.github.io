@@ -1,0 +1,1719 @@
+# -*- coding: utf-8 -*-
+"""Zeksi Launcher — настоящее окно Windows на Qt (PySide6), как у Prism.
+Внутри тот же движок (zeksi_app.App), что и раньше: сборки, моды, игра, аккаунты."""
+import os
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+
+import mc_core as C  # noqa: E402
+import zeksi_modpack as P  # noqa: E402
+import zeksi_app as ENG  # noqa: E402
+from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
+
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
+from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
+                           QShortcut, QDesktopServices, QPolygonF)
+from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,  # noqa: E402
+                               QGridLayout, QScrollArea, QLineEdit, QComboBox, QSpinBox, QCheckBox, QPlainTextEdit, QTabWidget,
+                               QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QListWidget, QListWidgetItem,
+                               QStackedWidget, QDialog, QFormLayout, QProgressBar, QMessageBox, QFileDialog, QSizePolicy,
+                               QDialogButtonBox, QInputDialog)
+
+OFFLINE = bool(os.environ.get("ZEKSI_OFFLINE"))
+
+# ============================================================== тема
+PAL = {
+    "dark": dict(bg="#0b0e13", side="#0e1218", surf="#121821", raised="#18202b", line="#222c39", ink="#e9eff6", muted="#8996a8",
+                 accent="#ffb020", accent2="#ffc95a", accent_ink="#2b1a00", danger="#ff6b6b", ok="#5fd38d"),
+    "light": dict(bg="#f4f1ec", side="#ece8e1", surf="#ffffff", raised="#f3efe8", line="#ddd6ca", ink="#1c2430", muted="#6b7482",
+                  accent="#d97f00", accent2="#e89a2a", accent_ink="#ffffff", danger="#c0392b", ok="#1f8f4e"),
+}
+
+QSS = """
+* { font-family: "Segoe UI", "Manrope", "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; }
+QWidget { color: @ink; }
+QMainWindow, QDialog, #root { background: @bg; }
+#side { background: @side; border-right: 1px solid @line; }
+#bottom { background: @side; border-top: 1px solid @line; }
+QStackedWidget, QScrollArea, #page, #inner { background: transparent; border: none; }
+QLabel { background: transparent; }
+QLabel[role="h1"] { font-size: 26px; font-weight: 800; }
+QLabel[role="h2"] { font-size: 16px; font-weight: 700; }
+QLabel[role="h3"] { font-size: 14px; font-weight: 700; }
+QLabel[role="muted"] { color: @muted; }
+QLabel[role="accent"] { color: @accent; font-weight: 700; }
+QPushButton { background: @raised; border: 1px solid @line; border-radius: 9px; padding: 8px 15px; color: @ink; }
+QPushButton:hover { border-color: @accent; }
+QPushButton:disabled { color: @muted; border-color: @line; }
+QPushButton[kind="primary"] { background: @accent; color: @accent_ink; border: none; font-weight: 700; }
+QPushButton[kind="primary"]:hover { background: @accent2; }
+QPushButton[kind="primary"]:disabled { background: @raised; color: @muted; }
+QPushButton[kind="danger"]:hover { border-color: @danger; color: @danger; }
+QPushButton[kind="nav"], QPushButton[kind="quick"] { text-align: left; background: transparent; border: none; padding: 9px 12px; color: @muted; border-radius: 9px; }
+QPushButton[kind="nav"]:hover, QPushButton[kind="quick"]:hover { background: @raised; color: @ink; }
+QPushButton[kind="nav"][active="true"], QPushButton[kind="quick"][active="true"] { background: @raised; color: @accent; font-weight: 700; }
+QPushButton[kind="flat"] { background: transparent; border: none; color: @muted; padding: 6px 10px; }
+QPushButton[kind="flat"]:hover { color: @accent; }
+QPushButton[kind="small"] { padding: 5px 11px; border-radius: 8px; }
+QLineEdit, QComboBox, QSpinBox, QPlainTextEdit { background: @surf; border: 1px solid @line; border-radius: 9px; padding: 7px 10px; selection-background-color: @accent; selection-color: @accent_ink; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus { border-color: @accent; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView { background: @surf; border: 1px solid @line; selection-background-color: @raised; selection-color: @accent; outline: none; }
+QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }
+QListWidget, QTableWidget { background: @surf; border: 1px solid @line; border-radius: 12px; outline: none; gridline-color: @line; }
+QListWidget::item { padding: 8px 10px; border-radius: 8px; }
+QListWidget::item:selected, QTableWidget::item:selected { background: @raised; color: @accent; }
+QHeaderView::section { background: @surf; color: @muted; border: none; border-bottom: 1px solid @line; padding: 8px 10px; font-weight: 600; }
+QTabWidget::pane { border: none; top: 8px; }
+QTabBar { background: transparent; }
+QTabBar::tab { background: transparent; color: @muted; padding: 9px 16px; margin-right: 4px; border-bottom: 2px solid transparent; font-weight: 600; }
+QTabBar::tab:selected { color: @accent; border-bottom: 2px solid @accent; }
+QTabBar::tab:hover { color: @ink; }
+QScrollBar:vertical { background: transparent; width: 11px; margin: 2px; }
+QScrollBar::handle:vertical { background: @line; border-radius: 4px; min-height: 36px; }
+QScrollBar::handle:vertical:hover { background: @muted; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
+QScrollBar:horizontal { height: 0; }
+QProgressBar { background: @raised; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; text-align: center; }
+QProgressBar::chunk { background: @accent; border-radius: 3px; }
+QCheckBox { spacing: 9px; }
+QCheckBox::indicator { width: 18px; height: 18px; border-radius: 5px; border: 1px solid @line; background: @surf; }
+QCheckBox::indicator:checked { background: @accent; border-color: @accent; }
+QSlider::groove:horizontal { height: 6px; background: @raised; border-radius: 3px; }
+#card { background: @surf; border: 1px solid @line; border-radius: 14px; }
+#card:hover { border-color: @accent; }
+#row { background: @surf; border: 1px solid @line; border-radius: 12px; }
+#row:hover { border-color: @accent; }
+#panel { background: @surf; border: 1px solid @line; border-radius: 14px; }
+#toast { background: @raised; border: 1px solid @line; border-radius: 11px; }
+#toast[kind="err"] { border-color: @danger; }
+#toast[kind="ok"] { border-color: @ok; }
+#hero { background: transparent; }
+QToolTip { background: @raised; color: @ink; border: 1px solid @line; padding: 5px 8px; }
+QMenu { background: @surf; border: 1px solid @line; }
+QMessageBox { background: @bg; }
+"""
+
+
+def make_qss(name):
+    p = PAL[name]
+    s = QSS
+    for k in sorted(p, key=len, reverse=True):
+        s = s.replace("@" + k, p[k])
+    return s
+
+
+def resolve_theme(setting, app):
+    if setting in ("dark", "light"):
+        return setting
+    try:
+        return "dark" if app.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
+    except Exception:
+        return "dark"
+
+
+def repolish(w):
+    w.style().unpolish(w)
+    w.style().polish(w)
+
+
+# ============================================================== помощники
+class Bus(QObject):
+    call = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.call.connect(self._run)
+
+    def _run(self, f):
+        try:
+            f()
+        except Exception:
+            traceback.print_exc()
+
+
+BUS = None
+
+
+def run_async(fn, ok=None, err=None):
+    """Работа в отдельном потоке, ответ возвращается в окно."""
+    def work():
+        try:
+            r = fn()
+        except Exception as e:  # noqa
+            if err:
+                BUS.call.emit(lambda e=e: err(e))
+            return
+        if ok:
+            BUS.call.emit(lambda r=r: ok(r))
+    threading.Thread(target=work, daemon=True).start()
+
+
+def lab(text="", role="", wrap=False):
+    l = QLabel(text)
+    if role:
+        l.setProperty("role", role)
+    l.setWordWrap(wrap)
+    return l
+
+
+def btn(text, kind="", slot=None, tip=""):
+    b = QPushButton(text)
+    if kind:
+        b.setProperty("kind", kind)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    if tip:
+        b.setToolTip(tip)
+    if slot:
+        b.clicked.connect(lambda *_: slot())
+    return b
+
+
+class ElideLabel(QLabel):
+    def __init__(self, text="", role=""):
+        super().__init__("")
+        if role:
+            self.setProperty("role", role)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.full = ""
+        self.set_full(text)
+
+    def set_full(self, t):
+        self.full = t
+        self.setToolTip(t)
+        self._fit()
+
+    def _fit(self):
+        w = max(self.width(), 20)
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideRight, w))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+
+def fmt_num(n):
+    n = int(n or 0)
+    if n >= 1000000:
+        return ("%.1f" % (n / 1e6)).replace(".0", "") + T("unit_m")
+    if n >= 1000:
+        return ("%.0f" % (n / 1e3) if n >= 10000 else ("%.1f" % (n / 1e3)).replace(".0", "")) + T("unit_k")
+    return str(n)
+
+
+def ago(t):
+    if not t:
+        return T("never_played")
+    d = int(time.time() - t)
+    if d < 90:
+        return T("just_now")
+    if d < 3600:
+        return T("min_ago", d // 60)
+    if d < 86400:
+        return T("h_ago", d // 3600)
+    k = d // 86400
+    return T("yesterday") if k == 1 else T("d_ago", k)
+
+
+def loader_name(l):
+    return {"vanilla": T("loader_vanilla"), "quilt": "Quilt", "fabric": "Fabric"}.get(l, l)
+
+
+def mb(n):
+    return ("%.1f " % (n / 1048576.0) + T("unit_mb")) if n > 1048576 else ("%d " % max(1, n // 1024) + T("unit_kb"))
+
+
+# ============================================================== обложки (как на сайте, по названию)
+M32 = 0xFFFFFFFF
+
+
+def fnv(s):
+    h = 2166136261
+    b = (s or "").encode("utf-16-le")
+    for i in range(0, len(b), 2):
+        h ^= b[i] | (b[i + 1] << 8)
+        h = (h * 16777619) & M32
+    return h
+
+
+class Rng:
+    def __init__(self, seed):
+        self.a = seed & M32
+
+    def __call__(self):
+        self.a = (self.a + 0x6D2B79F5) & M32
+        a = self.a
+        t = ((a ^ (a >> 15)) * (1 | a)) & M32
+        t = ((t + (((t ^ (t >> 7)) * (61 | t)) & M32)) & M32) ^ t
+        return ((t ^ (t >> 14)) & M32) / 4294967296.0
+
+
+def hsl(h, s, l, a=1.0):
+    c = QColor.fromHslF((h % 360) / 360.0, s, l)
+    c.setAlphaF(a)
+    return c
+
+
+def paint_cover(p, w, h, name):
+    p.save()
+    s = max(w / 240.0, h / 120.0)
+    p.translate((w - 240 * s) / 2.0, (h - 120 * s) / 2.0)
+    p.scale(s, s)
+    p.setPen(Qt.PenStyle.NoPen)
+    r = Rng(fnv(name or "x"))
+    hue = int(r() * 360)
+    g = QLinearGradient(0, 0, 0, 120)
+    g.setColorAt(0, hsl(hue, .58, .16))
+    g.setColorAt(1, hsl(hue + 38, .66, .40))
+    p.fillRect(QRectF(-2, -2, 244, 124), QBrush(g))
+    sx = 30 + int(r() * 170)
+    sy = 14 + int(r() * 26)
+    p.setBrush(QColor(255, 246, 214, 36))
+    p.drawRect(QRectF(sx - 6, sy - 6, 34, 34))
+    p.setBrush(QColor(255, 246, 214, 235))
+    p.drawRect(QRectF(sx, sy, 22, 22))
+    for _ in range(14):
+        x = int(r() * 240 / 4) * 4
+        y = int(r() * 44 / 4) * 4
+        a = .25 + r() * .5
+        p.setBrush(QColor(255, 255, 255, int(a * 255)))
+        p.drawRect(QRectF(x, y, 2, 2))
+    layers = [(hsl(hue + 12, .40, .26), 62, .9), (hsl(hue + 22, .44, .19), 78, .95), (hsl(hue + 8, .38, .11), 96, 1.0)]
+    for col, base, op in layers:
+        y = base + int(r() * 10)
+        col.setAlphaF(op)
+        p.setBrush(col)
+        for x in range(0, 240, 12):
+            y += (int(r() * 3) - 1) * 6
+            y = max(base - 14, min(base + 14, y))
+            p.drawRect(QRectF(x, y, 12, 130 - y))
+    p.restore()
+
+
+class Cover(QWidget):
+    def __init__(self, name, h=104, radius=14, round_all=False):
+        super().__init__()
+        self.name = name
+        self.radius = radius
+        self.round_all = round_all
+        self.setFixedHeight(h)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        path = QPainterPath()
+        rr = self.radius
+        path.addRoundedRect(QRectF(0, 0, self.width(), self.height() + (0 if self.round_all else rr)), rr, rr)
+        p.setClipPath(path)
+        paint_cover(p, self.width(), self.height(), self.name)
+
+
+def cube_pixmap(size):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    pad = size * 0.06
+    p.setBrush(QColor(14, 18, 24))
+    p.drawRoundedRect(QRectF(pad, pad, size - 2 * pad, size - 2 * pad), size * .22, size * .22)
+    cx, top, bot, w, h = size / 2.0, size * .2, size * .8, size * .3, size * .15
+    p.setBrush(QColor(224, 134, 10))
+    p.drawPolygon(QPolygonF([QPointF(cx - w, top + h), QPointF(cx, top + 2 * h), QPointF(cx, bot), QPointF(cx - w, bot - h)]))
+    p.setBrush(QColor(255, 176, 32))
+    p.drawPolygon(QPolygonF([QPointF(cx + w, top + h), QPointF(cx, top + 2 * h), QPointF(cx, bot), QPointF(cx + w, bot - h)]))
+    p.setBrush(QColor(255, 210, 122))
+    p.drawPolygon(QPolygonF([QPointF(cx, top), QPointF(cx + w, top + h), QPointF(cx, top + 2 * h), QPointF(cx - w, top + h)]))
+    p.end()
+    return pm
+
+
+def app_icon():
+    ic = QIcon()
+    for s in (16, 24, 32, 48, 64, 128, 256):
+        ic.addPixmap(cube_pixmap(s))
+    return ic
+
+
+# ============================================================== сетка карточек
+class CardGrid(QWidget):
+    def __init__(self, cw=252, gap=16):
+        super().__init__()
+        self.cw, self.gap, self.items, self.cols = cw, gap, [], 0
+        self.g = QGridLayout(self)
+        self.g.setContentsMargins(0, 0, 0, 0)
+        self.g.setSpacing(gap)
+
+    def set_items(self, items):
+        while self.g.count():
+            self.g.takeAt(0)
+        for w in self.items:
+            w.setParent(None)
+            w.deleteLater()
+        self.items = items
+        self.cols = 0
+        self.reflow()
+
+    def reflow(self):
+        cols = max(1, (self.width() + self.gap) // (self.cw + self.gap))
+        if cols == self.cols and self.g.count() == len(self.items):
+            return
+        self.cols = cols
+        while self.g.count():
+            self.g.takeAt(0)
+        for c in range(self.g.columnCount() + 1):
+            self.g.setColumnStretch(c, 0)
+        for i, w in enumerate(self.items):
+            self.g.addWidget(w, i // cols, i % cols, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            w.show()
+        self.g.setColumnStretch(cols, 1)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.reflow()
+
+
+class Card(QFrame):
+    clicked = Signal()
+    play = Signal()
+
+    def __init__(self, m, running):
+        super().__init__()
+        self.setObjectName("card")
+        self.setFixedSize(252, 206)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(Cover(m["name"], 104, 13))
+        body = QWidget()
+        b = QVBoxLayout(body)
+        b.setContentsMargins(14, 10, 14, 12)
+        b.setSpacing(3)
+        b.addWidget(ElideLabel(m["name"], "h3"))
+        mods = T("mods_n", m.get("mods", 0)) if m["loader"] != "vanilla" else T("no_mods")
+        b.addWidget(ElideLabel("%s · %s · %s" % (loader_name(m["loader"]), m["mc"], mods), "muted"))
+        row = QHBoxLayout()
+        row.addWidget(lab(T("running") if running else ago(m.get("last", 0)), "muted"))
+        row.addStretch(1)
+        pb = btn("▶  " + T("play"), "primary small", None)
+        pb.setProperty("kind", "primary")
+        pb.setEnabled(not running)
+        pb.clicked.connect(lambda *_: self.play.emit())
+        row.addWidget(pb)
+        b.addLayout(row)
+        v.addWidget(body)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+
+class Hero(QFrame):
+    def __init__(self, m, running, on_open, on_play):
+        super().__init__()
+        self.setObjectName("hero")
+        self.name = m["name"]
+        self.setFixedHeight(180)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.on_open = on_open
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 22, 28, 22)
+        k = lab(T("continue_playing"), "")
+        k.setStyleSheet("color:#ffc95a;font-weight:700;")
+        t = lab(m["name"], "")
+        t.setStyleSheet("color:#fff;font-size:28px;font-weight:800;")
+        s = lab("%s · %s · %s" % (loader_name(m["loader"]), m["mc"], ago(m.get("last", 0))), "")
+        s.setStyleSheet("color:#d8dee8;")
+        v.addWidget(k)
+        v.addWidget(t)
+        v.addWidget(s)
+        v.addStretch(1)
+        row = QHBoxLayout()
+        pb = btn("▶  " + (T("running") if running else T("play")), "primary", on_play)
+        pb.setEnabled(not running)
+        pb.setMinimumWidth(150)
+        row.addWidget(pb)
+        row.addStretch(1)
+        v.addLayout(row)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0, 0, self.width(), self.height()), 18, 18)
+        p.setClipPath(path)
+        paint_cover(p, self.width(), self.height(), self.name)
+        g = QLinearGradient(0, 0, self.width(), 0)
+        g.setColorAt(0, QColor(8, 10, 14, 225))
+        g.setColorAt(.65, QColor(8, 10, 14, 90))
+        g.setColorAt(1, QColor(8, 10, 14, 10))
+        p.fillRect(self.rect(), QBrush(g))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.on_open()
+
+
+# ============================================================== всплывашки
+class Toasts:
+    def __init__(self, host):
+        self.host, self.items = host, []
+
+    def show(self, text, kind=""):
+        f = QFrame(self.host)
+        f.setObjectName("toast")
+        f.setProperty("kind", kind)
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(15, 11, 15, 11)
+        l = QLabel(text)
+        l.setWordWrap(True)
+        lay.addWidget(l)
+        f.setFixedWidth(360)
+        f.show()
+        f.setFixedHeight(max(lay.heightForWidth(360), 44))
+        f.raise_()
+        self.items.append(f)
+        self.place()
+        QTimer.singleShot(9000 if kind == "err" else 5000, lambda: self.remove(f))
+
+    def remove(self, f):
+        if f in self.items:
+            self.items.remove(f)
+        f.deleteLater()
+        self.place()
+
+    def place(self):
+        y = self.host.height() - 58
+        for f in reversed(self.items):
+            f.move(self.host.width() - f.width() - 22, y - f.height())
+            y -= f.height() + 8
+
+
+# ============================================================== каталог модов
+class ResultRow(QFrame):
+    def __init__(self, it, installed, on_add, icon_cache):
+        super().__init__()
+        self.setObjectName("row")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(12, 10, 12, 10)
+        h.setSpacing(12)
+        self.ico = QLabel()
+        self.ico.setFixedSize(46, 46)
+        self.ico.setStyleSheet("background:#222c39;border-radius:10px;")
+        self.ico.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        h.addWidget(self.ico)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(ElideLabel(it.get("title", "?"), "h3"))
+        d = ElideLabel((it.get("desc") or "").replace("\n", " "), "muted")
+        col.addWidget(d)
+        h.addLayout(col, 1)
+        h.addWidget(lab("↓ " + fmt_num(it.get("downloads", 0)), "muted"))
+        if installed:
+            b = btn("✓ " + T("installed"), "", None)
+            b.setEnabled(False)
+        else:
+            b = btn("+ " + T("add"), "primary", lambda: on_add(it, b))
+        b.setMinimumWidth(110)
+        h.addWidget(b)
+        url = it.get("icon") or ""
+        if url and not OFFLINE:
+            if url in icon_cache:
+                self._set(icon_cache[url])
+            else:
+                def load():
+                    req = urllib.request.Request(url, headers={"User-Agent": "ZeksiLauncher"})
+                    return urllib.request.urlopen(req, timeout=8).read()
+
+                def ok(data):
+                    pm = QPixmap()
+                    if pm.loadFromData(data):
+                        pm = pm.scaled(46, 46, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                        icon_cache[url] = pm
+                        try:
+                            self._set(pm)
+                        except RuntimeError:
+                            pass
+                run_async(load, ok)
+
+    def _set(self, pm):
+        self.ico.setPixmap(pm)
+        self.ico.setStyleSheet("")
+
+
+class CatalogTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.name, self.offset, self.total, self.token, self.loaded = win, "", 0, 0, 0, False
+        self.icons = {}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 4, 0, 0)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        self.src = QComboBox()
+        self.src.addItems(["Modrinth", "CurseForge"])
+        self.genre = QComboBox()
+        self.genre.addItem(T("g_any"), "")
+        for _, key in P.GENRE_LABELS:
+            if key:
+                self.genre.addItem(T("g_" + key), key)
+        self.q = QLineEdit()
+        self.q.setPlaceholderText(T("search_mods"))
+        self.q.setClearButtonEnabled(True)
+        top.addWidget(self.q, 1)
+        top.addWidget(self.genre)
+        top.addWidget(self.src)
+        v.addLayout(top)
+        self.hint = lab("", "muted")
+        v.addWidget(self.hint)
+        self.list = QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list.setSpacing(6)
+        self.list.setStyleSheet("QListWidget{border:none;background:transparent;} QListWidget::item{padding:0;}")
+        v.addWidget(self.list, 1)
+        self.more = btn(T("show_more"), "", self.load_more)
+        self.more.hide()
+        v.addWidget(self.more)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(450)
+        self.timer.timeout.connect(self.reset)
+        self.q.textChanged.connect(lambda *_: self.timer.start())
+        self.genre.currentIndexChanged.connect(lambda *_: self.reset())
+        self.src.currentIndexChanged.connect(lambda *_: self.reset())
+
+    def set_instance(self, name):
+        if name != self.name:
+            self.name = name
+            self.loaded = False
+            self.list.clear()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.loaded and self.name and not OFFLINE:
+            self.reset()
+
+    def reset(self):
+        self.offset = 0
+        self.list.clear()
+        self.fetch()
+
+    def load_more(self):
+        self.offset += 30
+        self.fetch()
+
+    def fetch(self):
+        if not self.name:
+            return
+        self.loaded = True
+        self.token += 1
+        tok = self.token
+        q = {"instance": self.name, "q": self.q.text(), "source": self.src.currentText(), "genre": self.genre.currentData() or "",
+             "offset": self.offset}
+        self.hint.setText(T("searching"))
+        self.more.hide()
+
+        def ok(r):
+            if tok != self.token:
+                return
+            have = {m["title"].lower() for m in self.win.app.instance(self.name)["mods"]}
+            for it in r["items"]:
+                row = ResultRow(it, it.get("title", "").lower() in have, self.add, self.icons)
+                li = QListWidgetItem()
+                li.setSizeHint(QSize(100, 70))
+                self.list.addItem(li)
+                self.list.setItemWidget(li, row)
+            self.total = r["total"]
+            self.hint.setText(T("found_n", self.total) if r["items"] or self.offset else T("nothing_found"))
+            self.more.setVisible(self.list.count() < self.total and bool(r["items"]))
+
+        def err(e):
+            if tok == self.token:
+                self.hint.setText(str(e))
+        run_async(lambda: self.win.app.search(q), ok, err)
+
+    def add(self, it, b):
+        try:
+            self.win.app.add_mod({"instance": self.name, "source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+            b.setEnabled(False)
+            b.setText(T("adding"))
+        except Exception as e:  # noqa
+            self.win.toast(str(e), "err")
+
+
+# ============================================================== страница сборки
+class InstancePage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.name, self.upd = win, "", None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(32, 24, 32, 12)
+        v.setSpacing(14)
+        v.addWidget(btn("‹ " + T("back"), "flat", win.go_library), 0, Qt.AlignmentFlag.AlignLeft)
+        head = QHBoxLayout()
+        head.setSpacing(16)
+        self.cover_holder = QVBoxLayout()
+        self.cover_w = None
+        head.addLayout(self.cover_holder)
+        tcol = QVBoxLayout()
+        self.title = lab("", "h1")
+        self.sub = lab("", "muted")
+        tcol.addWidget(self.title)
+        tcol.addWidget(self.sub)
+        head.addLayout(tcol, 1)
+        self.play_b = btn("▶  " + T("play"), "primary", self.play)
+        self.play_b.setMinimumWidth(150)
+        head.addWidget(self.play_b)
+        head.addWidget(btn(T("folder"), "", self.folder))
+        head.addWidget(btn(T("delete"), "danger", self.delete))
+        v.addLayout(head)
+        self.tabs = QTabWidget()
+        v.addWidget(self.tabs, 1)
+        # моды
+        t1 = QWidget()
+        l1 = QVBoxLayout(t1)
+        l1.setContentsMargins(0, 4, 0, 0)
+        r1 = QHBoxLayout()
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText(T("filter_mods"))
+        self.filter.textChanged.connect(self.apply_filter)
+        r1.addWidget(self.filter, 1)
+        r1.addWidget(btn(T("add_mods"), "primary", lambda: self.tabs.setCurrentIndex(1)))
+        r1.addWidget(btn(T("check_updates"), "", self.check_upd))
+        self.upd_b = btn(T("apply_updates"), "", self.apply_upd)
+        r1.addWidget(self.upd_b)
+        l1.addLayout(r1)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels([T("col_mod"), T("col_source"), T("col_size")])
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        l1.addWidget(self.table, 1)
+        r2 = QHBoxLayout()
+        self.mods_hint = lab("", "muted")
+        r2.addWidget(self.mods_hint, 1)
+        r2.addWidget(btn(T("remove_selected"), "danger", self.remove_sel))
+        l1.addLayout(r2)
+        self.tabs.addTab(t1, T("tab_mods"))
+        # каталог
+        self.catalog = CatalogTab(win)
+        self.tabs.addTab(self.catalog, T("tab_catalog"))
+        # миры
+        t3 = QWidget()
+        l3 = QVBoxLayout(t3)
+        l3.setContentsMargins(0, 4, 0, 0)
+        r3 = QHBoxLayout()
+        r3.addWidget(btn(T("backup_now"), "primary", self.backup))
+        r3.addWidget(btn(T("open_backups"), "", lambda: self.win.guard(lambda: self.win.app.open_folder(self.name, "backups"))))
+        r3.addStretch(1)
+        l3.addLayout(r3)
+        l3.addWidget(lab(T("backups_title"), "h3"))
+        self.backups = QListWidget()
+        l3.addWidget(self.backups, 1)
+        self.tabs.addTab(t3, T("tab_worlds"))
+        # журнал
+        t4 = QWidget()
+        l4 = QVBoxLayout(t4)
+        l4.setContentsMargins(0, 4, 0, 0)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(800)
+        self.log.setStyleSheet("QPlainTextEdit{font-family:Consolas,'DejaVu Sans Mono',monospace;font-size:12px;}")
+        l4.addWidget(self.log)
+        self.tabs.addTab(t4, T("tab_log"))
+        # настройки сборки
+        t5 = QWidget()
+        l5 = QVBoxLayout(t5)
+        l5.setContentsMargins(0, 8, 0, 0)
+        form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(12)
+        self.mem = QSpinBox()
+        self.mem.setRange(1024, 32768)
+        self.mem.setSingleStep(512)
+        self.mem.setSuffix(" " + T("unit_mb"))
+        self.mem.setMinimumWidth(180)
+        self.jvm = QLineEdit()
+        self.jvm.setPlaceholderText("-XX:+UseG1GC")
+        form.addRow(T("memory"), self.mem)
+        form.addRow(T("jvm_args"), self.jvm)
+        l5.addLayout(form)
+        l5.addWidget(lab(T("inst_settings_hint"), "muted", True))
+        l5.addWidget(btn(T("save"), "primary", self.save_settings), 0, Qt.AlignmentFlag.AlignLeft)
+        l5.addStretch(1)
+        self.tabs.addTab(t5, T("tab_settings"))
+
+    # ---- данные
+    def load(self, name, tab=0):
+        self.name = name
+        self.catalog.set_instance(name)
+        self.tabs.setCurrentIndex(tab)
+        self.refresh(first=True)
+
+    def refresh(self, first=False):
+        if not self.name:
+            return
+        try:
+            d = self.win.app.instance(self.name)
+        except Exception:
+            self.win.go_library()
+            return
+        m = d["meta"]
+        self.title.setText(m["name"])
+        self.sub.setText("%s · Minecraft %s" % (loader_name(m["loader"]), m["mc"]))
+        if self.cover_w is None or self.cover_w.name != m["name"]:
+            if self.cover_w is not None:
+                self.cover_w.setParent(None)
+                self.cover_w.deleteLater()
+            self.cover_w = Cover(m["name"], 84, 14, True)
+            self.cover_w.setFixedWidth(150)
+            self.cover_holder.addWidget(self.cover_w)
+        self.play_b.setEnabled(not d["running"])
+        self.play_b.setText("▶  " + (T("running") if d["running"] else T("play")))
+        self.upd = d.get("updates")
+        self.upd_b.setVisible(bool(self.upd))
+        if self.upd:
+            self.upd_b.setText(T("apply_updates_n", len(self.upd)))
+        self.fill_mods(d["mods"])
+        self.backups.clear()
+        for b in d["backups"]:
+            self.backups.addItem(b)
+        if not d["backups"]:
+            self.backups.addItem(T("no_backups"))
+        lg = "\n".join(d["log"])
+        if lg != self.log.toPlainText():
+            self.log.setPlainText(lg)
+            self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
+        if first or not self.mem.hasFocus():
+            if first:
+                self.mem.setValue(int(m.get("mem", 4096)))
+                self.jvm.setText(m.get("jvm_args", ""))
+
+    def fill_mods(self, mods):
+        self.mods = mods
+        self.table.setRowCount(len(mods))
+        for i, md in enumerate(mods):
+            self.table.setItem(i, 0, QTableWidgetItem(md["title"]))
+            self.table.setItem(i, 1, QTableWidgetItem(md["src"] or "—"))
+            self.table.setItem(i, 2, QTableWidgetItem(mb(md["size"])))
+        self.mods_hint.setText(T("mods_total", len(mods)) if mods else T("no_mods_yet"))
+        self.apply_filter()
+
+    def apply_filter(self):
+        q = self.filter.text().strip().lower()
+        for i, md in enumerate(getattr(self, "mods", [])):
+            self.table.setRowHidden(i, bool(q) and q not in md["title"].lower())
+
+    # ---- действия
+    def play(self):
+        self.win.play(self.name)
+
+    def folder(self):
+        self.win.guard(lambda: self.win.app.open_folder(self.name))
+
+    def delete(self):
+        if self.win.ask(T("delete_q", self.name), T("delete")):
+            if self.win.guard(lambda: self.win.app.delete(self.name)) is not None:
+                self.win.toast(T("deleted"), "ok")
+                self.win.go_library()
+
+    def check_upd(self):
+        self.win.guard(lambda: self.win.app.check_updates(self.name))
+
+    def apply_upd(self):
+        self.win.guard(lambda: self.win.app.apply_updates(self.name))
+
+    def remove_sel(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        if not rows:
+            self.win.toast(T("pick_mod"), "")
+            return
+        for r in rows:
+            self.win.guard(lambda r=r: self.win.app.remove_mod(self.name, self.mods[r]["file"]))
+        self.win.toast(T("removed_n", len(rows)), "ok")
+
+    def backup(self):
+        self.win.guard(lambda: self.win.app.backup(self.name))
+
+    def save_settings(self):
+        if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text()})) is not None:
+            self.win.toast(T("saved"), "ok")
+
+
+# ============================================================== создание сборки
+class CreatePage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        h = QHBoxLayout(self)
+        h.setContentsMargins(32, 28, 32, 20)
+        h.setSpacing(28)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        left.addWidget(lab(T("new_title"), "h1"))
+        left.addWidget(lab(T("new_sub"), "muted", True))
+        form = QFormLayout()
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(12)
+        self.name = QLineEdit(T("default_name"))
+        self.name.textChanged.connect(self.preview_update)
+        self.mc = QComboBox()
+        self.mc.setEditable(False)
+        self.loader = QComboBox()
+        for k in ("fabric", "quilt", "vanilla"):
+            self.loader.addItem(loader_name(k), k)
+        self.size = QComboBox()
+        for _, val in P.SIZES:
+            self.size.addItem(T("size_%d" % val), val)
+        self.wish = QPlainTextEdit()
+        self.wish.setPlaceholderText(T("wish_ph"))
+        self.wish.setFixedHeight(84)
+        self.base = QCheckBox(T("base_mods"))
+        self.base.setChecked(True)
+        self.ai = QCheckBox(T("ai_pick"))
+        form.addRow(T("f_name"), self.name)
+        form.addRow(T("f_version"), self.mc)
+        form.addRow(T("f_loader"), self.loader)
+        form.addRow(T("f_size"), self.size)
+        form.addRow(T("f_wish"), self.wish)
+        form.addRow("", self.base)
+        form.addRow("", self.ai)
+        left.addLayout(form)
+        left.addWidget(btn(T("create_btn"), "primary", self.create), 0, Qt.AlignmentFlag.AlignLeft)
+        left.addStretch(1)
+        h.addLayout(left, 3)
+        right = QVBoxLayout()
+        right.addWidget(lab(T("cover_preview"), "muted"))
+        self.prev_holder = QVBoxLayout()
+        right.addLayout(self.prev_holder)
+        self.prev = None
+        right.addStretch(1)
+        h.addLayout(right, 2)
+        self.preview_update()
+        self.versions_loaded = False
+
+    def preview_update(self):
+        n = self.name.text() or "x"
+        if self.prev is not None:
+            self.prev.setParent(None)
+            self.prev.deleteLater()
+        self.prev = Cover(n, 230, 18, True)
+        self.prev_holder.addWidget(self.prev)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.versions_loaded:
+            self.versions_loaded = True
+            cfg = self.win.app.cfg
+
+            def ok(vs):
+                self.mc.clear()
+                self.mc.addItems(vs)
+                want = cfg.get("mc", "1.21.1")
+                i = self.mc.findText(want)
+                self.mc.setCurrentIndex(i if i >= 0 else 0)
+
+            def err(e):
+                self.versions_loaded = False
+                self.mc.clear()
+                self.mc.addItem(cfg.get("mc", "1.21.1"))
+                self.win.toast(T("versions_fail"), "err")
+            if self.win.app.versions is not None:
+                ok(self.win.app.versions)
+            else:
+                run_async(self.win.app.release_versions, ok, err)
+
+    def create(self):
+        d = {"name": self.name.text().strip(), "mc": self.mc.currentText(), "loader": self.loader.currentData(),
+             "size": self.size.currentData(), "wish": self.wish.toPlainText(), "ai": self.ai.isChecked(), "base": self.base.isChecked()}
+        if self.win.guard(lambda: self.win.app.create(d)) is not None:
+            self.win.go_library()
+
+
+# ============================================================== главная
+class LibraryPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.insts = win, []
+        v = QVBoxLayout(self)
+        v.setContentsMargins(32, 24, 32, 0)
+        v.setSpacing(14)
+        top = QHBoxLayout()
+        top.addWidget(lab(T("library"), "h1"))
+        top.addStretch(1)
+        self.q = QLineEdit()
+        self.q.setPlaceholderText(T("search_inst"))
+        self.q.setClearButtonEnabled(True)
+        self.q.setFixedWidth(260)
+        self.q.textChanged.connect(self.render)
+        top.addWidget(self.q)
+        top.addWidget(btn("+  " + T("new_inst"), "primary", win.go_create))
+        v.addLayout(top)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        self.inner = QWidget()
+        self.inner.setObjectName("inner")
+        self.il = QVBoxLayout(self.inner)
+        self.il.setContentsMargins(0, 0, 14, 20)
+        self.il.setSpacing(18)
+        self.hero_holder = QVBoxLayout()
+        self.il.addLayout(self.hero_holder)
+        self.cap = lab(T("all_inst"), "h2")
+        self.il.addWidget(self.cap)
+        self.grid = CardGrid()
+        self.il.addWidget(self.grid)
+        self.empty = QFrame()
+        self.empty.setObjectName("panel")
+        el = QVBoxLayout(self.empty)
+        el.setContentsMargins(30, 30, 30, 30)
+        el.setSpacing(8)
+        el.addWidget(lab(T("empty_title"), "h2"))
+        el.addWidget(lab(T("empty_text"), "muted", True))
+        el.addWidget(btn("+  " + T("new_inst"), "primary", win.go_create), 0, Qt.AlignmentFlag.AlignLeft)
+        self.il.addWidget(self.empty)
+        self.il.addStretch(1)
+        sc.setWidget(self.inner)
+        v.addWidget(sc, 1)
+
+    def set_data(self, insts):
+        self.insts = insts
+        self.render()
+
+    def render(self):
+        q = self.q.text().strip().lower()
+        while self.hero_holder.count():
+            it = self.hero_holder.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        items = self.insts
+        self.empty.setVisible(not items)
+        self.cap.setVisible(bool(items))
+        if items:
+            last = max(items, key=lambda m: m.get("last", 0))
+            if last.get("last", 0) and not q:
+                self.hero_holder.addWidget(Hero(last, last["running"], lambda n=last["name"]: self.win.open_instance(n),
+                                                lambda n=last["name"]: self.win.play(n)))
+        shown = [m for m in sorted(items, key=lambda m: (-m.get("last", 0), m["name"].lower())) if not q or q in m["name"].lower()]
+        cards = []
+        for m in shown:
+            c = Card(m, m["running"])
+            c.clicked.connect(lambda n=m["name"]: self.win.open_instance(n))
+            c.play.connect(lambda n=m["name"]: self.win.play(n))
+            cards.append(c)
+        self.grid.set_items(cards)
+
+
+# ============================================================== настройки (как в Prism)
+class SettingsDialog(QDialog):
+    def __init__(self, win, page=0):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(T("settings"))
+        self.setMinimumSize(820, 560)
+        self.resize(880, 600)
+        s = win.app.state()["settings"]
+        self.s = s
+        root = QVBoxLayout(self)
+        body = QHBoxLayout()
+        self.cats = QListWidget()
+        self.cats.setFixedWidth(200)
+        self.stack = QStackedWidget()
+        body.addWidget(self.cats)
+        body.addWidget(self.stack, 1)
+        root.addLayout(body, 1)
+        bb = QDialogButtonBox()
+        ok = bb.addButton(T("save"), QDialogButtonBox.ButtonRole.AcceptRole)
+        ok.setProperty("kind", "primary")
+        cancel = bb.addButton(T("cancel"), QDialogButtonBox.ButtonRole.RejectRole)
+        for b in (ok, cancel):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        bb.accepted.connect(self.apply)
+        bb.rejected.connect(self.reject)
+        root.addWidget(bb)
+        self.add_page(T("s_general"), self.p_general())
+        self.add_page(T("s_java"), self.p_java())
+        self.add_page(T("s_minecraft"), self.p_minecraft())
+        self.add_page(T("s_downloads"), self.p_downloads())
+        self.add_page(T("s_accounts"), self.p_accounts())
+        self.add_page(T("s_services"), self.p_services())
+        self.add_page(T("s_about"), self.p_about())
+        self.cats.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.cats.setCurrentRow(page)
+
+    def add_page(self, title, w):
+        self.cats.addItem(title)
+        holder = QWidget()
+        l = QVBoxLayout(holder)
+        l.setContentsMargins(22, 6, 6, 6)
+        l.addWidget(lab(title, "h1"))
+        l.addSpacing(6)
+        l.addWidget(w)
+        l.addStretch(1)
+        self.stack.addWidget(holder)
+
+    def form(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        f.setContentsMargins(0, 0, 0, 0)
+        f.setHorizontalSpacing(18)
+        f.setVerticalSpacing(14)
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        return w, f
+
+    def p_general(self):
+        w, f = self.form()
+        self.lang = QComboBox()
+        self.lang.addItem(T("auto"), "")
+        for code, name in LANGS:
+            self.lang.addItem(name, code)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(self.s.get("lang", ""))))
+        self.theme = QComboBox()
+        for k in ("dark", "light", "system"):
+            self.theme.addItem(T("theme_" + k), k)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(self.s.get("theme", "dark"))))
+        self.hide_play = QCheckBox(T("hide_on_play"))
+        self.hide_play.setChecked(bool(self.s.get("hide_on_play")))
+        self.show_console = QCheckBox(T("show_console"))
+        self.show_console.setChecked(bool(self.s.get("show_console", True)))
+        row = QHBoxLayout()
+        pth = ElideLabel(self.win.app.root, "muted")
+        row.addWidget(pth, 1)
+        row.addWidget(btn(T("open"), "small", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.win.app.root))))
+        f.addRow(T("language"), self.lang)
+        f.addRow(T("theme"), self.theme)
+        f.addRow(T("data_folder"), row)
+        f.addRow("", self.hide_play)
+        f.addRow("", self.show_console)
+        return w
+
+    def p_java(self):
+        w, f = self.form()
+        self.java_auto = QCheckBox(T("java_auto"))
+        jp = self.s.get("java_path", "")
+        self.java_auto.setChecked(not jp)
+        self.java_path = QLineEdit(jp)
+        self.java_path.setPlaceholderText("C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe")
+        br = btn(T("browse"), "small", self.pick_java)
+        row = QHBoxLayout()
+        row.addWidget(self.java_path, 1)
+        row.addWidget(br)
+        self.java_row = (self.java_path, br)
+        self.java_auto.toggled.connect(self.java_toggle)
+        self.java_toggle()
+        self.mem = QSpinBox()
+        self.mem.setRange(1024, 32768)
+        self.mem.setSingleStep(512)
+        self.mem.setSuffix(" " + T("unit_mb"))
+        self.mem.setValue(int(self.s.get("mem", 4096)))
+        self.jvm = QLineEdit(self.s.get("jvm_args", ""))
+        self.jvm.setPlaceholderText("-XX:+UseG1GC -Dfile.encoding=UTF-8")
+        f.addRow("", self.java_auto)
+        f.addRow(T("java_path"), row)
+        f.addRow(T("memory_default"), self.mem)
+        f.addRow(T("jvm_args"), self.jvm)
+        f.addRow("", lab(T("java_hint"), "muted", True))
+        return w
+
+    def java_toggle(self):
+        on = not self.java_auto.isChecked()
+        for x in self.java_row:
+            x.setEnabled(on)
+
+    def pick_java(self):
+        p, _ = QFileDialog.getOpenFileName(self, T("java_path"), "", "Java (java.exe javaw.exe java);;*")
+        if p:
+            self.java_path.setText(p)
+
+    def p_minecraft(self):
+        w, f = self.form()
+        self.ww = QSpinBox()
+        self.ww.setRange(320, 7680)
+        self.ww.setValue(int(self.s.get("win_w", 854)))
+        self.wh = QSpinBox()
+        self.wh.setRange(240, 4320)
+        self.wh.setValue(int(self.s.get("win_h", 480)))
+        row = QHBoxLayout()
+        row.addWidget(self.ww)
+        row.addWidget(lab("×"))
+        row.addWidget(self.wh)
+        row.addStretch(1)
+        self.full = QCheckBox(T("fullscreen"))
+        self.full.setChecked(bool(self.s.get("fullscreen")))
+        f.addRow(T("win_size"), row)
+        f.addRow("", self.full)
+        return w
+
+    def p_downloads(self):
+        w, f = self.form()
+        self.workers = QSpinBox()
+        self.workers.setRange(1, 32)
+        self.workers.setValue(int(self.s.get("workers", 12)))
+        f.addRow(T("parallel"), self.workers)
+        f.addRow("", lab(T("parallel_hint"), "muted", True))
+        return w
+
+    def p_accounts(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        self.acc_list = QListWidget()
+        self.acc_list.itemDoubleClicked.connect(lambda *_: self.acc_select())
+        v.addWidget(self.acc_list, 1)
+        r = QHBoxLayout()
+        r.addWidget(btn(T("acc_offline"), "", self.acc_offline))
+        r.addWidget(btn(T("acc_ms"), "primary", self.acc_ms))
+        r.addWidget(btn(T("acc_use"), "", self.acc_select))
+        r.addWidget(btn(T("acc_remove"), "danger", self.acc_remove))
+        v.addLayout(r)
+        v.addWidget(lab(T("acc_hint"), "muted", True))
+        self.fill_accounts()
+        return w
+
+    def fill_accounts(self):
+        self.acc_list.clear()
+        for a in self.win.app.state()["accounts"]:
+            kind = "Microsoft" if a["type"] == "microsoft" else T("acc_kind_offline")
+            it = QListWidgetItem(("✓  " if a["selected"] else "     ") + "%s   ·   %s" % (a["name"], kind))
+            it.setData(Qt.ItemDataRole.UserRole, a["i"])
+            self.acc_list.addItem(it)
+
+    def acc_idx(self):
+        it = self.acc_list.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def acc_offline(self):
+        n, ok = QInputDialog.getText(self, T("acc_offline"), T("acc_name_q"))
+        if ok and n.strip():
+            self.win.guard(lambda: self.win.app.account({"action": "offline", "name": n.strip()}))
+            self.fill_accounts()
+
+    def acc_select(self):
+        i = self.acc_idx()
+        if i is not None:
+            self.win.guard(lambda: self.win.app.account({"action": "select", "i": i}))
+            self.fill_accounts()
+
+    def acc_remove(self):
+        i = self.acc_idx()
+        if i is not None:
+            self.win.guard(lambda: self.win.app.account({"action": "remove", "i": i}))
+            self.fill_accounts()
+
+    def acc_ms(self):
+        def ok(r):
+            QMessageBox.information(self, "Microsoft", T("ms_code", r.get("code", ""), r.get("uri", "")))
+        run_async(lambda: self.win.app.account({"action": "ms"}), ok, lambda e: self.win.toast(str(e), "err"))
+
+    def p_services(self):
+        w, f = self.form()
+        self.cf = QLineEdit()
+        self.cf.setEchoMode(QLineEdit.EchoMode.Password)
+        self.cf.setPlaceholderText(T("key_saved") if self.s.get("has_cf") else T("key_none"))
+        self.ai = QLineEdit()
+        self.ai.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ai.setPlaceholderText(T("key_saved") if self.s.get("has_ai") else T("key_none"))
+        self.ai_model = QLineEdit(self.s.get("ai_model", ""))
+        self.ms_id = QLineEdit(self.s.get("ms_client_id", ""))
+        self.ms_id.setPlaceholderText("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+        f.addRow("CurseForge API", self.cf)
+        f.addRow("OpenRouter", self.ai)
+        f.addRow(T("ai_model"), self.ai_model)
+        f.addRow("Microsoft Client ID", self.ms_id)
+        f.addRow("", lab(T("services_hint"), "muted", True))
+        return w
+
+    def p_about(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+        v.addWidget(lab("Zeksi Launcher  " + C.LAUNCHER_VERSION, "h2"))
+        v.addWidget(lab(T("about_text"), "muted", True))
+        v.addWidget(btn("github.com/Felykxzy/felykxzy.github.io", "flat",
+                        lambda: QDesktopServices.openUrl(QUrl("https://github.com/Felykxzy/felykxzy.github.io"))), 0, Qt.AlignmentFlag.AlignLeft)
+        return w
+
+    def apply(self):
+        d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "hide_on_play": self.hide_play.isChecked(),
+             "show_console": self.show_console.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
+             "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
+             "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
+             "ms_client_id": self.ms_id.text().strip()}
+        if self.cf.text().strip():
+            d["cf_key"] = self.cf.text().strip()
+        if self.ai.text().strip():
+            d["ai_key"] = self.ai.text().strip()
+        old = (self.s.get("lang", ""), self.s.get("theme", "dark"))
+        if self.win.guard(lambda: self.win.app.settings(d)) is not None:
+            self.accept()
+            if (d["lang"], d["theme"]) != old:
+                self.win.rebuild()
+
+
+# ============================================================== быстрый поиск (Ctrl+K)
+class Palette(QDialog):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setFixedSize(520, 380)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 14, 14, 14)
+        self.q = QLineEdit()
+        self.q.setPlaceholderText(T("palette_ph"))
+        self.list = QListWidget()
+        v.addWidget(self.q)
+        v.addWidget(self.list, 1)
+        self.cmds = [(T("library"), win.go_library), (T("new_inst"), win.go_create), (T("settings"), win.open_settings),
+                     (T("tab_catalog"), win.go_catalog)]
+        for m in win.st["instances"]:
+            self.cmds.append(("▶  " + m["name"], lambda n=m["name"]: win.open_instance(n)))
+        self.q.textChanged.connect(self.fill)
+        self.q.returnPressed.connect(self.go)
+        self.list.itemActivated.connect(lambda *_: self.go())
+        self.fill()
+
+    def fill(self):
+        t = self.q.text().strip().lower()
+        self.list.clear()
+        self.shown = [c for c in self.cmds if t in c[0].lower()]
+        for c in self.shown:
+            self.list.addItem(c[0])
+        if self.shown:
+            self.list.setCurrentRow(0)
+
+    def go(self):
+        r = self.list.currentRow()
+        if 0 <= r < len(self.shown):
+            f = self.shown[r][1]
+            self.accept()
+            f()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Down:
+            self.list.setCurrentRow(min(self.list.currentRow() + 1, self.list.count() - 1))
+        elif e.key() == Qt.Key.Key_Up:
+            self.list.setCurrentRow(max(self.list.currentRow() - 1, 0))
+        else:
+            super().keyPressEvent(e)
+
+
+# ============================================================== окно
+class MainWindow(QMainWindow):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.st = {"instances": [], "accounts": [], "settings": {}}
+        self.seq, self.rev, self.running, self.cur = 0, -1, set(), ""
+        self.hidden_for_game = False
+        self.setWindowTitle("Zeksi Launcher")
+        self.setWindowIcon(app_icon())
+        self.resize(1240, 800)
+        self.setMinimumSize(920, 620)
+        self.toasts = Toasts(self)
+        self.build()
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
+        self.timer = QTimer(self)
+        self.timer.setInterval(600)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start()
+        self.poll()
+
+    # ---- постройка окна (повторяется при смене языка/темы)
+    def build(self):
+        root = QWidget()
+        root.setObjectName("root")
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        main = QHBoxLayout()
+        main.setSpacing(0)
+        outer.addLayout(main, 1)
+        # боковая панель
+        side = QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(238)
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(14, 16, 14, 12)
+        sv.setSpacing(4)
+        logo = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(cube_pixmap(34))
+        logo.addWidget(ic)
+        nm = lab("Zeksi", "h2")
+        logo.addWidget(nm)
+        logo.addStretch(1)
+        sv.addLayout(logo)
+        sv.addSpacing(14)
+        self.nav = {}
+        for key, text, fn in (("library", "▦   " + T("library"), self.go_library), ("catalog", "⌕   " + T("tab_catalog"), self.go_catalog),
+                              ("create", "＋   " + T("new_inst"), self.go_create)):
+            b = btn(text, "nav", fn)
+            self.nav[key] = b
+            sv.addWidget(b)
+        sv.addSpacing(10)
+        sv.addWidget(lab("  " + T("my_inst"), "muted"))
+        self.quick_l = QVBoxLayout()
+        self.quick_l.setSpacing(2)
+        sv.addLayout(self.quick_l)
+        sv.addStretch(1)
+        self.acc_b = btn("", "nav", lambda: self.open_settings(4))
+        sv.addWidget(self.acc_b)
+        sv.addWidget(btn("⚙   " + T("settings"), "nav", self.open_settings))
+        main.addWidget(side)
+        # страницы
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        self.pages = QStackedWidget()
+        self.p_lib = LibraryPage(self)
+        self.p_inst = InstancePage(self)
+        self.p_create = CreatePage(self)
+        for p in (self.p_lib, self.p_inst, self.p_create):
+            self.pages.addWidget(p)
+        right.addWidget(self.pages, 1)
+        # консоль
+        self.console = QPlainTextEdit()
+        self.console.setReadOnly(True)
+        self.console.setMaximumBlockCount(500)
+        self.console.setFixedHeight(170)
+        self.console.setStyleSheet("QPlainTextEdit{font-family:Consolas,'DejaVu Sans Mono',monospace;font-size:12px;border-radius:0;border-left:none;border-right:none;}")
+        self.console.hide()
+        right.addWidget(self.console)
+        main.addLayout(right, 1)
+        # нижняя полоса
+        bottom = QFrame()
+        bottom.setObjectName("bottom")
+        bottom.setFixedHeight(38)
+        bl = QHBoxLayout(bottom)
+        bl.setContentsMargins(16, 0, 10, 0)
+        self.status = ElideLabel(T("ready"), "muted")
+        bl.addWidget(self.status, 1)
+        self.bar = QProgressBar()
+        self.bar.setFixedWidth(220)
+        self.bar.setTextVisible(False)
+        self.bar.hide()
+        bl.addWidget(self.bar)
+        self.con_b = btn(T("console"), "flat", self.toggle_console)
+        bl.addWidget(self.con_b)
+        outer.addWidget(bottom)
+        self.setCentralWidget(root)
+        self.view = "library"
+        self.pages.setCurrentIndex(0)
+        self.set_nav("library")
+        self.apply_state()
+
+    def rebuild(self):
+        s = self.app.cfg
+        set_lang(s.get("lang") or detect_lang(QLocale.system().name()))
+        QApplication.instance().setStyleSheet(make_qss(resolve_theme(s.get("theme", "dark"), QApplication.instance())))
+        self.build()
+
+    # ---- переходы
+    def set_nav(self, key):
+        for k, b in self.nav.items():
+            b.setProperty("active", "true" if k == key else "false")
+            repolish(b)
+
+    def go_library(self):
+        self.view = "library"
+        self.pages.setCurrentIndex(0)
+        self.set_nav("library")
+        self.update_quick()
+
+    def go_create(self):
+        self.view = "create"
+        self.pages.setCurrentIndex(2)
+        self.set_nav("create")
+        self.update_quick()
+
+    def open_instance(self, name, tab=0):
+        self.cur = name
+        self.view = "instance"
+        self.p_inst.load(name, tab)
+        self.pages.setCurrentIndex(1)
+        self.set_nav("")
+        self.update_quick()
+
+    def go_catalog(self):
+        name = self.cur or (self.st["instances"][0]["name"] if self.st["instances"] else "")
+        if not name:
+            self.toast(T("make_first"), "")
+            self.go_create()
+            return
+        self.open_instance(name, 1)
+        self.set_nav("catalog")
+
+    # ---- данные
+    def apply_state(self):
+        try:
+            self.st = self.app.state()
+        except Exception:
+            traceback.print_exc()
+            return
+        if self.cur and not any(m["name"] == self.cur for m in self.st["instances"]):
+            self.cur = ""
+            if self.view == "instance":
+                self.go_library()
+        self.p_lib.set_data(self.st["instances"])
+        if self.view == "instance":
+            self.p_inst.refresh()
+        self.update_quick()
+        acc = next((a for a in self.st["accounts"] if a["selected"]), None)
+        self.acc_b.setText("☻   " + (acc["name"] if acc else T("no_account")))
+
+    def update_quick(self):
+        while self.quick_l.count():
+            it = self.quick_l.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for m in self.st["instances"][:12]:
+            b = btn(("● " if m["running"] else "    ") + m["name"], "quick", lambda n=m["name"]: self.open_instance(n))
+            b.setProperty("active", "true" if self.view == "instance" and m["name"] == self.cur else "false")
+            self.quick_l.addWidget(b)
+
+    def poll(self):
+        try:
+            e = self.app.events(self.seq)
+        except Exception:
+            return
+        self.seq = e["seq"]
+        for l in e["lines"]:
+            self.console.appendPlainText("[%s] %s" % (l["t"], l["text"]))
+            self.status.set_full(l["text"])
+            if l["kind"] in ("ok", "err"):
+                self.toast(l["text"], l["kind"])
+        pr = e["prog"]
+        if e["busy"]:
+            self.bar.show()
+            if pr["total"]:
+                self.bar.setRange(0, pr["total"])
+                self.bar.setValue(pr["done"])
+            else:
+                self.bar.setRange(0, 0)
+            if not e["lines"]:
+                self.status.set_full(e["busy"] + (" — " + pr["label"] if pr["label"] and pr["label"] != e["busy"] else ""))
+        else:
+            self.bar.hide()
+        run = set(e["running"])
+        if run != self.running:
+            started = run - self.running
+            self.running = run
+            if started and self.app.cfg.get("show_console", True):
+                self.console.show()
+            if started and self.app.cfg.get("hide_on_play"):
+                self.hidden_for_game = True
+                self.showMinimized()
+            if not run and self.hidden_for_game:
+                self.hidden_for_game = False
+                self.showNormal()
+                self.activateWindow()
+        if e["rev"] != self.rev or run != getattr(self, "_run_seen", None):
+            self.rev = e["rev"]
+            self._run_seen = set(run)
+            self.apply_state()
+        elif self.view == "instance" and run:
+            self.p_inst.refresh()
+
+    # ---- действия
+    def toast(self, text, kind=""):
+        self.toasts.show(text, kind)
+
+    def guard(self, fn):
+        """Вызов движка: понятная ошибка вместо падения. Возвращает результат (или {} если пусто)."""
+        try:
+            r = fn()
+            return {} if r is None else r
+        except C.LauncherError as e:
+            self.toast(str(e), "err")
+        except Exception as e:  # noqa
+            self.toast(T("oops", e), "err")
+        return None
+
+    def ask(self, text, yes):
+        b = QMessageBox(self)
+        b.setIcon(QMessageBox.Icon.Question)
+        b.setText(text)
+        y = b.addButton(yes, QMessageBox.ButtonRole.AcceptRole)
+        b.addButton(T("cancel"), QMessageBox.ButtonRole.RejectRole)
+        b.exec()
+        return b.clickedButton() is y
+
+    def play(self, name):
+        if not self.st["accounts"]:
+            self.toast(T("need_account"), "err")
+            self.open_settings(4)
+            return
+        if self.guard(lambda: self.app.play(name)) is not None:
+            self.toast(T("preparing", name), "")
+
+    def toggle_console(self):
+        self.console.setVisible(not self.console.isVisible())
+
+    def open_settings(self, page=0):
+        if not isinstance(page, int):
+            page = 0
+        SettingsDialog(self, page).exec()
+
+    def open_palette(self):
+        Palette(self).exec()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.toasts.place()
+
+
+# ============================================================== запуск
+def demo_state(app):
+    """Для снимков и самопроверки: несколько сборок и игрок."""
+    for n, mc, ld in (("Выживание с магией", "1.21.1", "fabric"), ("Лёгкая для слабого ПК", "1.20.1", "fabric"), ("Чистая игра", "1.21.1", "vanilla"),
+                      ("Техно-мир", "1.20.4", "quilt")):
+        if not any(i["name"] == n for i in app.I.list()):
+            app.I.create(n, mc, ld)
+    if not app.A.list:
+        app.A.add(C.offline_account("Zeksi"))
+    app.I.update("Выживание с магией", last_played=int(time.time()) - 3600)
+    app.versions = ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4"]
+
+
+def make_app(root=None):
+    return ENG.App(root=root)
+
+
+def start_qt(argv):
+    global BUS
+    qa = QApplication.instance() or QApplication(argv)
+    qa.setApplicationName("Zeksi Launcher")
+    qa.setWindowIcon(app_icon())
+    BUS = Bus()
+    return qa
+
+
+def build_window(qa, app):
+    cfg = app.cfg
+    set_lang(cfg.get("lang") or detect_lang(QLocale.system().name()))
+    qa.setStyleSheet(make_qss(resolve_theme(cfg.get("theme", "dark"), qa)))
+    return MainWindow(app)
+
+
+def pump(qa, n=6):
+    for _ in range(n):
+        qa.processEvents()
+        time.sleep(0.03)
+
+
+def shots(outdir, lang="ru", theme="dark"):
+    """Снимки настоящего окна (без экрана): все страницы."""
+    os.makedirs(outdir, exist_ok=True)
+    qa = start_qt(sys.argv)
+    app = make_app(os.environ.get("ZEKSI_ROOT"))
+    demo_state(app)
+    app.cfg.update(lang=lang, theme=theme)
+    w = build_window(qa, app)
+    w.resize(1240, 800)
+    w.show()
+    pump(qa, 10)
+    names = []
+
+    def snap(name):
+        pump(qa, 6)
+        pm = w.grab()
+        assert not pm.isNull(), name
+        pm.save(os.path.join(outdir, name + ".png"))
+        names.append(name)
+    snap("1-library")
+    w.open_instance("Выживание с магией")
+    snap("2-mods")
+    w.p_inst.tabs.setCurrentIndex(1)
+    pump(qa, 40)
+    snap("3-catalog")
+    w.p_inst.tabs.setCurrentIndex(4)
+    snap("4-instance-settings")
+    w.go_create()
+    snap("5-create")
+    for i, nm in enumerate(("6-set-general", "7-set-java", "8-set-minecraft", "9-set-downloads", "10-set-accounts", "11-set-services")):
+        d = SettingsDialog(w, i)
+        d.show()
+        pump(qa, 4)
+        d.grab().save(os.path.join(outdir, nm + ".png"))
+        d.close()
+        names.append(nm)
+    w.go_library()
+    w.toast(T("saved"), "ok")
+    pm = w.grab()
+    pm.save(os.path.join(outdir, "12-toast.png"))
+    print("снимки:", ", ".join(names))
+    return 0
+
+
+def selftest():
+    os.environ["ZEKSI_OFFLINE"] = "1"
+    global OFFLINE
+    OFFLINE = True
+    import tempfile
+    root = os.path.join(tempfile.gettempdir(), "zeksi-qt-selftest")
+    qa = start_qt(sys.argv)
+    app = make_app(root)
+    demo_state(app)
+    for lang in ("ru", "uk", "en"):
+        for theme in ("dark", "light"):
+            app.cfg.update(lang=lang, theme=theme)
+            w = build_window(qa, app)
+            w.show()
+            pump(qa, 4)
+            w.open_instance("Выживание с магией")
+            for t in range(5):
+                w.p_inst.tabs.setCurrentIndex(t)
+                pump(qa, 2)
+            w.go_create()
+            pump(qa, 2)
+            w.go_library()
+            for i in range(7):
+                d = SettingsDialog(w, i)
+                d.show()
+                pump(qa, 2)
+                assert not d.grab().isNull()
+                d.close()
+            Palette(w).show()
+            w.toast("test", "ok")
+            pump(qa, 3)
+            assert not w.grab().isNull()
+            w.close()
+    print("окно Qt: все страницы и настройки открываются (ru, uk, en; тёмная и светлая)")
+    return 0
+
+
+def main():
+    if "--selftest" in sys.argv:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        sys.exit(selftest())
+    if "--shots" in sys.argv:
+        i = sys.argv.index("--shots")
+        out = sys.argv[i + 1] if len(sys.argv) > i + 1 else "shots"
+        lang = sys.argv[i + 2] if len(sys.argv) > i + 2 else "ru"
+        theme = sys.argv[i + 3] if len(sys.argv) > i + 3 else "dark"
+        sys.exit(shots(out, lang, theme))
+    qa = start_qt(sys.argv)
+    app = make_app()
+    w = build_window(qa, app)
+    w.show()
+    sys.exit(qa.exec())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,15 +1,16 @@
 ﻿[Setup]
 AppName=Zeksi Launcher
-AppVersion=1.0
+AppVersion=2.0
 AppPublisher=Zeksi
 DefaultDirName={localappdata}\Programs\ZeksiLauncher
 DefaultGroupName=Zeksi Launcher
 PrivilegesRequired=lowest
 OutputDir=..\installer-out
 OutputBaseFilename=ZeksiLauncher-Setup
-Compression=lzma2
+Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=zeksi.ico
 UninstallDisplayIcon={app}\ZeksiLauncher.exe
 DisableProgramGroupPage=yes
 
@@ -29,7 +30,7 @@ english.RunNow=Start Zeksi Launcher
 Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Shortcuts}"
 
 [Files]
-Source: "..\dist\ZeksiLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\ZeksiLauncher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Zeksi Launcher"; Filename: "{app}\ZeksiLauncher.exe"

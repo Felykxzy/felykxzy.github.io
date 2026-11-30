@@ -1,7 +1,7 @@
 name: Zeksi Launcher — установщик для Windows
 on:
   push:
-    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/launcher-ui/**","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
+    paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/test_modpack.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -23,16 +23,23 @@ jobs:
           python test_core.py > ../t1.log 2>&1 || { echo "::error title=test_core::$(tail -c 1200 ../t1.log | tr '\n' '|')"; exit 1; }
           python test_app.py > ../t3.log 2>&1 || { echo "::error title=test_app::$(tail -c 1200 ../t3.log | tr '\n' '|')"; exit 1; }
           python test_modpack.py > ../t2.log 2>&1 || { echo "::error title=test_modpack::$(tail -c 1200 ../t2.log | tr '\n' '|')"; exit 1; }
-      - name: Сборка exe
+      - name: Родное окно Qt (проверка без экрана)
         run: |
-          python -m pip install pyinstaller > pip.log 2>&1 || { echo "::error title=pip::$(tail -c 800 pip.log | tr '\n' '|')"; exit 1; }
-          python -m PyInstaller --onefile --windowed --name ZeksiLauncher --paths minecraft --add-data "minecraft/launcher-ui;launcher-ui" --distpath dist --workpath build --specpath . minecraft/zeksi_app.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
-          ls -la dist
-      - name: Проверка, что exe запускается
+          python -m pip install PySide6 pyinstaller pillow > pip.log 2>&1 || { echo "::error title=pip::$(tail -c 800 pip.log | tr '\n' '|')"; exit 1; }
+          python minecraft/test_i18n.py
+          python minecraft/zeksi_qt.py --selftest > qt.log 2>&1 || { echo "::error title=qt-selftest::$(tail -c 1800 qt.log | tr '\n' '|')"; exit 1; }
+          tail -3 qt.log
+      - name: Сборка приложения
+        run: |
+          python minecraft/make_icon.py launcher-installer/zeksi.ico
+          python -m PyInstaller --noconfirm --onedir --windowed --icon launcher-installer/zeksi.ico --name ZeksiLauncher --paths minecraft --distpath dist --workpath build --specpath . minecraft/zeksi_qt.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
+          du -sh dist/ZeksiLauncher
+      - name: Проверка, что собранное приложение запускается
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\ZeksiLauncher.exe -ArgumentList "--selftest" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Write-Host "::error title=selftest::exe завершился с кодом $($p.ExitCode)"; exit 1 }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process -FilePath dist\ZeksiLauncher\ZeksiLauncher.exe -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "::error title=selftest::приложение завершилось с кодом $($p.ExitCode)"; exit 1 }
       - name: Установщик
         shell: pwsh
         run: |

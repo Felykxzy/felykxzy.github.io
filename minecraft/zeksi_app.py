@@ -105,13 +105,16 @@ class App:
     def state(self):
         insts = []
         for i in self.I.list():
-            insts.append({"name": i["name"], "mc": i["mc"], "loader": i["loader"], "mem": i.get("mem", 4096), "mods": len(self.I.mods(i["name"])),
+            insts.append({"name": i["name"], "mc": i["mc"], "loader": i["loader"], "mem": i.get("mem", 4096), "jvm_args": i.get("jvm_args", ""), "mods": len(self.I.mods(i["name"])),
                           "last": i.get("last_played", 0), "created": i.get("created", 0), "running": self.running(i["name"])})
         s = self.A.data.get("selected", 0)
         accs = [{"i": n, "name": a["name"], "type": a["type"], "selected": n == s} for n, a in enumerate(self.A.list)]
         c = self.cfg
         return {"instances": insts, "accounts": accs, "settings": {"mem": c.get("mem", 4096), "has_cf": bool(c.get("cf_key")), "has_ai": bool(c.get("ai_key")),
-                "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", "")},
+                "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
+                "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
+                "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
+                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
                 "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
 
@@ -174,7 +177,8 @@ class App:
 
         def fn():
             auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
-            proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen)
+            self.L.workers = int(self.cfg.get("workers", 12) or 12)
+            proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen, opts=self.cfg)
             self.games[name] = proc
             self.I.update(name, last_played=int(time.time()))
             return name
@@ -310,6 +314,8 @@ class App:
         self.meta(name)
         mem = max(1024, min(32768, int(a.get("mem", 4096))))
         self.I.update(name, mem=mem)
+        if "jvm_args" in a:
+            self.I.update(name, jvm_args=str(a["jvm_args"]).strip())
         self.touch()
 
     def delete(self, name):
@@ -358,6 +364,15 @@ class App:
                 self.cfg[k] = str(a[k]).strip()
         if a.get("mem"):
             self.cfg["mem"] = max(1024, min(32768, int(a["mem"])))
+        for k in ("lang", "theme", "java_path", "jvm_args"):
+            if k in a:
+                self.cfg[k] = str(a[k]).strip()
+        for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
+            if a.get(k):
+                self.cfg[k] = max(lo, min(hi, int(a[k])))
+        for k in ("fullscreen", "hide_on_play", "show_console"):
+            if k in a:
+                self.cfg[k] = bool(a[k])
         P.save_cfg(self.cfg)
         self.touch()
 
@@ -477,7 +492,43 @@ def find_browser():
     return next((p for p in c if p and os.path.isfile(p)), None)
 
 
-def serve(app, open_window=True, port=0):
+def run_native(app, url):
+    """Своё окно приложения (WebView2 внутри .exe). Возвращает True, если окно было и его закрыли."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        webview.create_window("Zeksi Launcher", url, width=1320, height=840, min_size=(980, 640), background_color="#0b0e13", text_select=True)
+        webview.start(storage_path=os.path.join(app.root, "webview"), private_mode=False)
+        return True
+    except Exception as e:  # нет WebView2 и т.п.: запасной путь ниже
+        app.log("Своё окно не открылось (%s), использую окно браузера" % e)
+        return False
+
+
+def run_browser_window(app, url):
+    br = find_browser()
+    opened = False
+    if br:
+        try:
+            subprocess.Popen([br, "--app=" + url, "--window-size=1320,840", "--user-data-dir=" + os.path.join(app.root, "window"),
+                              "--no-first-run", "--disable-features=Translate,TranslateUI"])
+            opened = True
+        except OSError:
+            pass
+    if not opened:
+        webbrowser.open(url)
+    app.last_ping = time.time()
+    while True:             # закрыли окно: пинги прекратились, выходим
+        time.sleep(2)
+        if app.had_ping and time.time() - app.last_ping > 25:
+            break
+        if not app.had_ping and time.time() - app.last_ping > 90:
+            break
+
+
+def serve(app, open_window=True, port=0, native=True):
     token = secrets.token_urlsafe(24)
     srv = ThreadingHTTPServer(("127.0.0.1", port), lambda *a, **k: None)
     port = srv.server_address[1]
@@ -485,24 +536,8 @@ def serve(app, open_window=True, port=0):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/?t=%s" % (port, token)
     if open_window:
-        br = find_browser()
-        opened = False
-        if br:
-            try:
-                subprocess.Popen([br, "--app=" + url, "--window-size=1320,840", "--user-data-dir=" + os.path.join(app.root, "window"),
-                                  "--no-first-run", "--disable-features=Translate"])
-                opened = True
-            except OSError:
-                pass
-        if not opened:
-            webbrowser.open(url)
-        app.last_ping = time.time()
-        while True:             # закрыли окно: пинги прекратились, выходим
-            time.sleep(2)
-            if app.had_ping and time.time() - app.last_ping > 25:
-                break
-            if not app.had_ping and time.time() - app.last_ping > 90:
-                break
+        if not (native and run_native(app, url)):
+            run_browser_window(app, url)
         srv.shutdown()
     return srv, url, token
 
@@ -511,6 +546,8 @@ def main():
     if "--selftest" in sys.argv:
         a = App(root=os.path.join(os.environ.get("TEMP", "/tmp"), "zeksi-selftest"))
         assert os.path.isfile(os.path.join(BASE, "launcher-ui", "index.html")), "нет launcher-ui"
+        if getattr(sys, "frozen", False):
+            import webview  # noqa: F401  (в exe окно должно быть своё)
         srv, url, token = serve(a, open_window=False)
         import urllib.request
         req = urllib.request.Request(url.split("?")[0] + "api/state", headers={"X-Token": token})

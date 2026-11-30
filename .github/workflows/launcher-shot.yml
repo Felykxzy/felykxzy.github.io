@@ -1,4 +1,4 @@
-name: Zeksi Launcher — снимок настоящего окна
+name: Zeksi Launcher — снимки настоящего окна
 on: workflow_dispatch
 jobs:
   shot:
@@ -13,20 +13,18 @@ jobs:
         with: { python-version: "3.12" }
       - shell: pwsh
         run: |
-          pip install pillow | Out-Null
-          $env:ZEKSI_ROOT = "$env:RUNNER_TEMP\zl"
-          python -c "import sys; sys.path.insert(0,'minecraft'); import mc_core as C; L=C.Launcher(log=lambda s:None); I=C.Instances(L.inst_dir); I.create('Выживание с магией','1.21.1','fabric'); I.create('Лёгкая для слабого ПК','1.20.1','fabric'); I.create('Чистая игра','1.21.1','vanilla'); A=C.Accounts(C.default_root()); A.add(C.offline_account('Zeksi'))"
+          pip install PySide6 pillow | Out-Null
           New-Item -ItemType Directory -Force shots | Out-Null
-          $proc = Start-Process python -ArgumentList @("minecraft/zeksi_app.py") -PassThru
-          Start-Sleep -Seconds 14
-          python -c "from PIL import ImageGrab; ImageGrab.grab().save('shots/real-window.png')"
-          Get-Process | Where-Object { $_.Name -in @("msedge","python") } | Stop-Process -Force -ErrorAction SilentlyContinue
-          Get-ChildItem shots
+          $env:ZEKSI_ROOT = "$env:RUNNER_TEMP\zl"
+          python minecraft/zeksi_qt.py --shots shots/ru-dark ru dark 2>&1 | Tee-Object -FilePath shots/log-ru.txt
+          python minecraft/zeksi_qt.py --shots shots/en-light en light 2>&1 | Tee-Object -FilePath shots/log-en.txt
+          python minecraft/zeksi_qt.py --shots shots/uk-dark uk dark 2>&1 | Tee-Object -FilePath shots/log-uk.txt
+          Get-ChildItem -Recurse shots | Select-Object -First 60
       - shell: bash
         run: |
           git config user.name "github-actions"; git config user.email "actions@github.com"
           git checkout --orphan launcher-shots
           git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f shots/*.png
-          git commit -qm "снимок окна"
+          git add -f shots
+          git commit -qm "снимки окна"
           git push -f origin launcher-shots

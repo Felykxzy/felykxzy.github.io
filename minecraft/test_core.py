@@ -190,6 +190,16 @@ with tempfile.TemporaryDirectory() as td:
         def poll(self): return None
     proc = ZL.play(L, I, A, None, name, popen=lambda cmd, **kw: (setattr(P2, "cmd", cmd) or P2()))
     assert "net.fabricmc.loader.impl.launch.knot.KnotClient" in P2.cmd and os.path.isdir(I.game_dir(name))
+    # настройки как в Prism: JVM-аргументы, размер окна, своя Java
+    I.update(name, jvm_args="-Dper=1")
+    ZL.play(L, I, A, None, name, popen=lambda cmd, **kw: (setattr(P2, "cmd", cmd) or P2()),
+            opts={"jvm_args": "-Dglob=1 -XX:+UseG1GC", "win_w": 1024, "win_h": 600})
+    c = P2.cmd
+    assert "-Dglob=1" in c and "-Dper=1" in c and c[-4:] == ["--width", "1024", "--height", "600"], c[-6:]
+    ZL.play(L, I, A, None, name, popen=lambda cmd, **kw: (setattr(P2, "cmd", cmd) or P2()), opts={"fullscreen": True})
+    assert P2.cmd[-1] == "--fullscreen"
+    try: ZL.play(L, I, A, None, name, popen=None, opts={"java_path": "/нет/java"}); assert 0
+    except C.LauncherError as e: assert "Java не найдена" in str(e)
     t = ZL.add_one_mod(I, FakeNet(""), name, "Modrinth", {"id": "P1", "title": "Sodium2"}, lambda s: None)
     assert t == ["Sodium2"] and "sodium.jar" in I.mods(name)
     v = ZL.new_instance(I, FakeNet(""), "Чистая", "1.21.1", "vanilla", "магия", 0, False, lambda s: None)[0]

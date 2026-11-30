@@ -23,15 +23,23 @@ def refresh_account(accounts, auth):
     return acc
 
 
-def play(L, I, accounts, auth, name, on_line=None, popen=None):
+def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     meta = next((i for i in I.list() if i["name"] == name), None)
     if not meta:
         raise C.LauncherError("Выбери сборку в списке.")
     acc = refresh_account(accounts, auth)
     gd = I.game_dir(name)
-    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd)
+    o = opts or {}
+    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, o.get("java_path") or None)
     L.log("Запускаю игру как %s" % acc["name"])
-    return L.launch(inst, acc, gd, meta.get("mem", 4096), on_line, popen)
+    import shlex
+    jvm = shlex.split(o.get("jvm_args") or "") + shlex.split(meta.get("jvm_args") or "")
+    game = []
+    if o.get("fullscreen"):
+        game += ["--fullscreen"]
+    elif o.get("win_w") and o.get("win_h"):
+        game += ["--width", str(int(o["win_w"])), "--height", str(int(o["win_h"]))]
+    return L.launch(inst, acc, gd, meta.get("mem", 4096), on_line, popen, extra_jvm=jvm, extra_game=game)
 
 
 def record_meta(I, name, mods):

@@ -580,7 +580,7 @@ class Launcher:
             return sysj
         raise LauncherError("Не нашёл Java и не смог скачать. Проверь интернет и попробуй ещё раз.")
 
-    def install(self, mc, loader=None, game_dir=None):
+    def install(self, mc, loader=None, game_dir=None, java_path=None):
         """Скачивает всё нужное для запуска. Возвращает описание установки."""
         self.log("Версия Minecraft %s%s" % (mc, (", " + loader) if loader and loader != "vanilla" else ""))
         ver, vid = self.resolve(mc, loader)
@@ -609,7 +609,12 @@ class Launcher:
             except LauncherError:
                 logcfg = None
         assets_root = self.install_assets(ver, game_dir)
-        java = self.ensure_java(ver)
+        if java_path:
+            if not os.path.isfile(java_path):
+                raise LauncherError("Java не найдена по пути из настроек: " + java_path)
+            java = java_path
+        else:
+            java = self.ensure_java(ver)
         self.log("Всё скачано и проверено")
         return {"version": ver, "id": vid, "mc": mc, "jar": jar, "libs": [p for u, p, s, z, lib in files if lib is None],
                 "natives": ndir, "assets_root": assets_root, "java": java, "logcfg": logcfg}
@@ -630,7 +635,7 @@ class Launcher:
             raise LauncherError("Библиотека повреждена: " + jar)
 
     # ---- запуск
-    def command(self, inst, account, game_dir, mem_mb=4096, extra_jvm=None, user_type=None):
+    def command(self, inst, account, game_dir, mem_mb=4096, extra_jvm=None, user_type=None, extra_game=None):
         ver = inst["version"]
         sep = ";" if os_name() == "windows" else ":"
         cp = []
@@ -674,11 +679,11 @@ class Launcher:
         if inst.get("logcfg"):
             head.append(inst["logcfg"])
         game = [g for g in game if g != ""]
-        return [inst["java"]] + head + jvm + [ver["mainClass"]] + game
+        return [inst["java"]] + head + jvm + [ver["mainClass"]] + game + list(extra_game or [])
 
-    def launch(self, inst, account, game_dir, mem_mb=4096, on_line=None, popen=None):
+    def launch(self, inst, account, game_dir, mem_mb=4096, on_line=None, popen=None, extra_jvm=None, extra_game=None):
         os.makedirs(game_dir, exist_ok=True)
-        cmd = self.command(inst, account, game_dir, mem_mb)
+        cmd = self.command(inst, account, game_dir, mem_mb, extra_jvm=extra_jvm, extra_game=extra_game)
         kw = {"cwd": game_dir, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "close_fds": True}
         if os_name() == "windows":
             kw["creationflags"] = NO_WINDOW
