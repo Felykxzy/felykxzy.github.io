@@ -156,7 +156,7 @@ with tempfile.TemporaryDirectory() as h:
     env = dict(os.environ)
     try:
         os.environ["HOME"] = h; os.environ["USERPROFILE"] = h; os.environ["APPDATA"] = os.path.join(h, "AppData", "Roaming"); os.environ["LOCALAPPDATA"] = os.path.join(h, "AppData", "Local")
-        root_dir = os.path.join(h, "AppData", "Roaming") if os.name == "nt" else os.path.join(h, ".local", "share")
+        root_dir = os.path.join(h, "AppData", "Roaming") if os.name == "nt" else (os.path.join(h, "Library", "Application Support") if sys.platform == "darwin" else os.path.join(h, ".local", "share"))
         assert M.find_prism() == []
         pl = os.path.join(root_dir, "PrismLauncher"); os.makedirs(os.path.join(pl, "instances"))
         found = M.find_prism()
