@@ -1,4 +1,4 @@
-name: Zeksi Launcher — снимки настоящего окна
+name: Torchlight — снимки настоящего окна
 on: workflow_dispatch
 jobs:
   shot:

@@ -19,14 +19,14 @@ import urllib.request
 import uuid
 import zipfile
 
-UA = "ZeksiLauncher/1.0 (github.com/Felykxzy/felykxzy.github.io)"
+UA = "Torchlight/1.0 (github.com/Felykxzy/felykxzy.github.io)"
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 JAVA_ALL = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
 ASSET_URL = "https://resources.download.minecraft.net/"
 LIB_URL = "https://libraries.minecraft.net/"
 FABRIC_META = "https://meta.fabricmc.net/v2"
 QUILT_META = "https://meta.quiltmc.org/v3"
-LAUNCHER_NAME = "ZeksiLauncher"
+LAUNCHER_NAME = "Torchlight"
 LAUNCHER_VERSION = "1.0"
 NO_WINDOW = 0x08000000
 

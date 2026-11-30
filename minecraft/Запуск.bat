@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
-title Zeksi Launcher
+title Torchlight
 
 rem ---- 1. Есть ли файлы программы рядом? Чего нет, то скачиваем ----
 for %%F in (zeksi_qt.py zeksi_i18n.py zeksi_app.py zeksi_launcher.py mc_core.py zeksi_modpack.py launcher-ui\index.html) do (

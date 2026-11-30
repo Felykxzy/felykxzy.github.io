@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Zeksi Launcher — настоящее окно Windows на Qt (PySide6), как у Prism.
+"""Torchlight — настоящее окно Windows на Qt (PySide6), как у Prism.
 Внутри тот же движок (zeksi_app.App), что и раньше: сборки, моды, игра, аккаунты."""
 import os
 import sys
@@ -545,7 +545,7 @@ class ResultRow(QFrame):
                 self._set(icon_cache[url])
             else:
                 def load():
-                    req = urllib.request.Request(url, headers={"User-Agent": "ZeksiLauncher"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Torchlight"})
                     return urllib.request.urlopen(req, timeout=8).read()
 
                 def ok(data):
@@ -1266,7 +1266,7 @@ class SettingsDialog(QDialog):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(lab("Zeksi Launcher  " + C.LAUNCHER_VERSION, "h2"))
+        v.addWidget(lab("Torchlight  " + C.LAUNCHER_VERSION, "h2"))
         v.addWidget(lab(T("about_text"), "muted", True))
         v.addWidget(btn("github.com/Felykxzy/felykxzy.github.io", "flat",
                         lambda: QDesktopServices.openUrl(QUrl("https://github.com/Felykxzy/felykxzy.github.io"))), 0, Qt.AlignmentFlag.AlignLeft)
@@ -1345,7 +1345,7 @@ class MainWindow(QMainWindow):
         self.st = {"instances": [], "accounts": [], "settings": {}}
         self.seq, self.rev, self.running, self.cur = 0, -1, set(), ""
         self.hidden_for_game = False
-        self.setWindowTitle("Zeksi Launcher")
+        self.setWindowTitle("Torchlight")
         self.setWindowIcon(app_icon())
         self.resize(1240, 800)
         self.setMinimumSize(920, 620)
@@ -1380,7 +1380,7 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(cube_pixmap(34))
         logo.addWidget(ic)
-        nm = lab("Zeksi", "h2")
+        nm = lab("Torchlight", "h2")
         logo.addWidget(nm)
         logo.addStretch(1)
         sv.addLayout(logo)
@@ -1624,7 +1624,7 @@ def make_app(root=None):
 def start_qt(argv):
     global BUS
     qa = QApplication.instance() or QApplication(argv)
-    qa.setApplicationName("Zeksi Launcher")
+    qa.setApplicationName("Torchlight")
     qa.setWindowIcon(app_icon())
     BUS = Bus()
     return qa
