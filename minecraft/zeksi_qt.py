@@ -1816,7 +1816,8 @@ class StatsPage(QWidget):
         for x in d["by_instance"][:12]:
             row = QHBoxLayout()
             row.setSpacing(12)
-            nm = ElideLabel(x["name"], "")
+            nm = QLabel(self.fontMetrics().elidedText(x["name"], Qt.TextElideMode.ElideRight, 210))
+            nm.setToolTip(x["name"])
             nm.setFixedWidth(220)
             row.addWidget(nm)
             bar = QProgressBar()
