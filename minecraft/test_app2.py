@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as td:
     out = os.path.join(td, "x.mrpack")
     app.L.loader_profile = lambda mc, ld: ("fabric-loader-0.16.10-" + mc, {})
     app.export_pack(n, out); wait_idle(app)
-    assert zipfile.ZipFile(out).testzip() is None
+    with zipfile.ZipFile(out) as zz: assert zz.testzip() is None
     app.import_pack(out); wait_idle(app)
     assert len(app.I.list()) == 2 and any(i["name"].startswith("Тест (") or i["name"] == "Тест" for i in app.I.list())
     try: app.import_pack(os.path.join(td, "нет.zip")); assert 0

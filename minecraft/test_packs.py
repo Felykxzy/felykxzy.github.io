@@ -85,9 +85,10 @@ with tempfile.TemporaryDirectory() as td:
         def loader_profile(self, mc, ld): return "fabric-loader-0.16.10-" + mc, {}
         def loader_version(self, mc, ld): return "52.0.0"
     out = K.export_pack(I, L(), n, os.path.join(td, "out.mrpack"), log)
-    z = zipfile.ZipFile(out); ix = json.loads(z.read("modrinth.index.json"))
+    with zipfile.ZipFile(out) as z:
+        ix = json.loads(z.read("modrinth.index.json")); names = z.namelist()
     assert ix["dependencies"] == {"minecraft": "1.21.1", "fabric-loader": "0.16.10"}, ix
-    assert "overrides/mods/sodium-0.5.jar" in z.namelist() and "overrides/config/x.toml" in z.namelist() and not any("saves" in x for x in z.namelist())
+    assert "overrides/mods/sodium-0.5.jar" in names and "overrides/config/x.toml" in names and not any("saves" in x for x in names)
     n4 = K.import_pack(out, I, Net(), log)
     assert n4.startswith("Мр Пак") and os.path.isfile(os.path.join(I.game_dir(n4), "mods", "sodium-0.5.jar"))
 print("импорт и экспорт сборок: Modrinth, CurseForge, Prism, защита от вредных архивов проверены")
