@@ -5,7 +5,7 @@ cd /d "%~dp0"
 title Zeksi Launcher
 
 rem ---- 1. Есть ли файлы программы рядом? Чего нет, то скачиваем ----
-for %%F in (zeksi_app.py zeksi_launcher.py mc_core.py zeksi_modpack.py launcher-ui\index.html) do (
+for %%F in (zeksi_qt.py zeksi_i18n.py zeksi_app.py zeksi_launcher.py mc_core.py zeksi_modpack.py launcher-ui\index.html) do (
   if not exist "%%F" (
     echo Не нашёл файл %%F, скачиваю его...
     if not exist "launcher-ui" mkdir "launcher-ui"
@@ -48,7 +48,11 @@ pause
 exit /b 1
 
 :run
-"%PY%" "%~dp0zeksi_app.py"
+"%PY%" -c "import PySide6" >nul 2>&1 || (
+  echo Ставлю окно приложения ^(PySide6^), один раз, около минуты...
+  "%PY%" -m pip install --user PySide6 >nul 2>&1
+)
+"%PY%" -c "import PySide6" >nul 2>&1 && ( "%PY%" "%~dp0zeksi_qt.py" ) || ( "%PY%" "%~dp0zeksi_app.py" )
 pause
 exit /b 0
 
