@@ -864,6 +864,7 @@ class InstancePage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win, self.name, self.upd = win, "", None
+        self.auto_checked = set()
         v = QVBoxLayout(self)
         v.setContentsMargins(32, 24, 32, 12)
         v.setSpacing(14)
@@ -890,6 +891,8 @@ class InstancePage(QWidget):
         acts.addWidget(self.stop_b)
         acts.addWidget(btn(T("folder"), "", self.folder))
         acts.addWidget(btn(T("export"), "", self.export, T("export_tip")))
+        acts.addWidget(btn(T("duplicate"), "", self.duplicate, T("duplicate_tip")))
+        acts.addWidget(btn(T("shortcut"), "", self.shortcut, T("shortcut_tip")))
         acts.addWidget(btn(T("delete"), "danger", self.delete))
         acts.addStretch(1)
         tcol.addLayout(acts)
@@ -1017,6 +1020,13 @@ class InstancePage(QWidget):
         self.servers_tab.set_instance(name)
         self.tabs.setCurrentIndex(tab)
         self.refresh(first=True)
+        # раз за запуск тихо смотрим, не вышли ли новые версии модов
+        if not OFFLINE and self.win.app.cfg.get("update_check", True) and name not in self.auto_checked:
+            self.auto_checked.add(name)
+            try:
+                self.win.app.check_updates(name, quiet=True)
+            except Exception:
+                pass
 
     def refresh(self, first=False):
         if not self.name:
@@ -1087,6 +1097,14 @@ class InstancePage(QWidget):
 
     def folder(self):
         self.win.guard(lambda: self.win.app.open_folder(self.name))
+
+    def duplicate(self):
+        if self.win.guard(lambda: self.win.app.duplicate(self.name)) is not None:
+            self.win.toast(T("copying"), "")
+
+    def shortcut(self):
+        if self.win.guard(lambda: self.win.app.shortcut(self.name)) is not None:
+            self.win.toast(T("shortcut_ok"), "ok")
 
     def delete(self):
         if self.win.ask(T("delete_q", self.name), T("delete")):
@@ -1658,6 +1676,162 @@ class Palette(QDialog):
 
 
 # ============================================================== окно
+# ============================================================== статистика
+class DayBars(QWidget):
+    """Столбики: сколько играли каждый из последних дней."""
+    def __init__(self):
+        super().__init__()
+        self.days, self.pal = [], PAL["dark"]
+        self.setMinimumHeight(190)
+        self.setMouseTracking(True)
+
+    def set_data(self, days, pal):
+        self.days, self.pal = days, pal
+        self.update()
+
+    def _geom(self):
+        n = max(1, len(self.days))
+        w, h = self.width() - 8, self.height() - 26
+        slot = w / n
+        return n, slot, h
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = self.pal
+        n, slot, h = self._geom()
+        top = max([d["secs"] for d in self.days] + [1])
+        p.setPen(QColor(pal["line"]))
+        p.drawLine(4, int(h), self.width() - 4, int(h))
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        p.setFont(f)
+        for i, d in enumerate(self.days):
+            bh = 0 if not d["secs"] else max(5.0, (h - 8) * d["secs"] / top)
+            x = 4 + i * slot + slot * 0.18
+            r = QRectF(x, h - bh, slot * 0.64, bh)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal["accent"] if d["secs"] else pal["raised"]))
+            if d["secs"]:
+                p.drawRoundedRect(r, 4, 4)
+            else:
+                p.drawRoundedRect(QRectF(x, h - 4, slot * 0.64, 4), 2, 2)
+            if i % 2 == (n - 1) % 2:
+                p.setPen(QColor(pal["muted"]))
+                p.drawText(QRectF(4 + i * slot - 6, h + 4, slot + 12, 18), Qt.AlignmentFlag.AlignCenter, d["day"][8:10] + "." + d["day"][5:7])
+        p.end()
+
+    def mouseMoveEvent(self, e):
+        n, slot, h = self._geom()
+        i = int((e.position().x() - 4) // slot) if slot else -1
+        if 0 <= i < len(self.days):
+            d = self.days[i]
+            self.setToolTip(T("st_day_tip", d["day"][8:10] + "." + d["day"][5:7], dur(d["secs"]) if d["secs"] else "0"))
+
+
+class StatsPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        v = QVBoxLayout(self)
+        v.setContentsMargins(32, 24, 32, 0)
+        v.setSpacing(14)
+        v.addWidget(lab(T("stats"), "h1"))
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        inner = QWidget()
+        inner.setObjectName("inner")
+        self.il = QVBoxLayout(inner)
+        self.il.setContentsMargins(0, 0, 14, 20)
+        self.il.setSpacing(16)
+        self.tiles = QHBoxLayout()
+        self.tiles.setSpacing(12)
+        self.il.addLayout(self.tiles)
+        self.days_box = self.panel(T("st_days"))
+        self.bars = DayBars()
+        self.days_box.layout().addWidget(self.bars)
+        self.il.addWidget(self.days_box)
+        self.by_box = self.panel(T("st_by"))
+        self.by_l = QVBoxLayout()
+        self.by_l.setSpacing(10)
+        self.by_box.layout().addLayout(self.by_l)
+        self.il.addWidget(self.by_box)
+        self.empty = lab(T("st_empty"), "muted", True)
+        self.il.addWidget(self.empty)
+        self.il.addStretch(1)
+        sc.setWidget(inner)
+        v.addWidget(sc, 1)
+
+    def panel(self, title):
+        f = QFrame()
+        f.setObjectName("panel")
+        l = QVBoxLayout(f)
+        l.setContentsMargins(18, 14, 18, 16)
+        l.setSpacing(10)
+        l.addWidget(lab(title, "h3"))
+        return f
+
+    def clear(self, layout):
+        while layout.count():
+            it = layout.takeAt(0)
+            wd = it.widget()
+            if wd:
+                wd.setParent(None)
+                wd.deleteLater()
+            elif it.layout():
+                self.clear(it.layout())
+
+    def refresh(self):
+        try:
+            d = self.win.app.stats()
+        except Exception:
+            d = {"total": 0, "sessions": 0, "longest": 0, "week": 0, "by_instance": [], "days": []}
+        pal = PAL[resolve_theme(self.win.app.cfg.get("theme", "dark"), QApplication.instance())]
+        has = d["total"] > 0 or d["sessions"] > 0
+        self.empty.setVisible(not has)
+        self.days_box.setVisible(has)
+        self.by_box.setVisible(bool(d["by_instance"]))
+        self.clear(self.tiles)
+        for key, val in (("st_total", d["total"]), ("st_week", d["week"]), ("st_longest", d["longest"])):
+            f = QFrame()
+            f.setObjectName("panel")
+            fl = QVBoxLayout(f)
+            fl.setContentsMargins(18, 14, 18, 14)
+            fl.setSpacing(2)
+            big = lab(dur(val) if val else "—", "h1")
+            fl.addWidget(big)
+            fl.addWidget(lab(T(key), "muted"))
+            self.tiles.addWidget(f, 1)
+        f = QFrame()
+        f.setObjectName("panel")
+        fl = QVBoxLayout(f)
+        fl.setContentsMargins(18, 14, 18, 14)
+        fl.setSpacing(2)
+        fl.addWidget(lab(str(d["sessions"]), "h1"))
+        fl.addWidget(lab(T("st_sessions"), "muted"))
+        self.tiles.addWidget(f, 1)
+        self.bars.set_data(d["days"], pal)
+        self.clear(self.by_l)
+        for x in d["by_instance"][:12]:
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            nm = ElideLabel(x["name"], "")
+            nm.setFixedWidth(220)
+            row.addWidget(nm)
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(max(1, x["pct"]))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(10)
+            row.addWidget(bar, 1)
+            tm = lab("%s · %d%%" % (dur(x["secs"]), x["pct"]), "muted")
+            tm.setFixedWidth(150)
+            tm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            row.addWidget(tm)
+            self.by_l.addLayout(row)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, app):
         super().__init__()
@@ -1711,7 +1885,7 @@ class MainWindow(QMainWindow):
         sv.addSpacing(14)
         self.nav = {}
         for key, text, fn in (("library", "▦   " + T("library"), self.go_library), ("catalog", "⌕   " + T("tab_catalog"), self.go_catalog),
-                              ("create", "＋   " + T("new_inst"), self.go_create)):
+                              ("create", "＋   " + T("new_inst"), self.go_create), ("stats", "▤   " + T("stats"), self.go_stats)):
             b = btn(text, "nav", fn)
             self.nav[key] = b
             sv.addWidget(b)
@@ -1736,7 +1910,8 @@ class MainWindow(QMainWindow):
         self.p_lib = LibraryPage(self)
         self.p_inst = InstancePage(self)
         self.p_create = CreatePage(self)
-        for p in (self.p_lib, self.p_inst, self.p_create):
+        self.p_stats = StatsPage(self)
+        for p in (self.p_lib, self.p_inst, self.p_create, self.p_stats):
             self.pages.addWidget(p)
         right.addWidget(self.pages, 1)
         # консоль
@@ -1786,6 +1961,13 @@ class MainWindow(QMainWindow):
         self.view = "library"
         self.pages.setCurrentIndex(0)
         self.set_nav("library")
+        self.update_quick()
+
+    def go_stats(self):
+        self.view = "stats"
+        self.p_stats.refresh()
+        self.pages.setCurrentIndex(3)
+        self.set_nav("stats")
         self.update_quick()
 
     def go_create(self):
@@ -1999,6 +2181,13 @@ def demo_state(app):
     if not app.A.list:
         app.A.add(C.offline_account("Zeksi"))
     app.I.update("Выживание с магией", last_played=int(time.time()) - 3600)
+    if not os.path.isfile(os.path.join(app.root, "stats.json")):
+        now = int(time.time())
+        for k, (n, secs) in enumerate((("Выживание с магией", 5400), ("Лёгкая для слабого ПК", 2700), ("Выживание с магией", 7800), ("Техно-мир", 3600),
+                                       ("Выживание с магией", 9000), ("Чистая игра", 1500), ("Выживание с магией", 4200), ("Техно-мир", 6300))):
+            ENG.X.record_session(app.root, n, now - (k * 86400 * 1) - 7200, secs)
+        for n, secs in (("Выживание с магией", 26400), ("Лёгкая для слабого ПК", 2700), ("Техно-мир", 9900), ("Чистая игра", 1500)):
+            app.I.update(n, played=secs)
     app.versions = ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4"]
 
 
@@ -2067,6 +2256,8 @@ def shots(outdir, lang="ru", theme="dark"):
     w.p_inst.tabs.setCurrentIndex(2)
     pump(qa, 30)
     snap("4c-shaders")
+    w.go_stats()
+    snap("4d-stats")
     w.go_create()
     snap("5-create")
     for i, nm in enumerate(("6-set-general", "7-set-java", "8-set-minecraft", "9-set-downloads", "10-set-accounts", "11-set-services")):
@@ -2104,6 +2295,8 @@ def selftest():
                 w.p_inst.tabs.setCurrentIndex(t)
                 pump(qa, 2)
             w.go_create()
+            pump(qa, 2)
+            w.go_stats()
             pump(qa, 2)
             w.go_library()
             for i in range(7):
@@ -2180,6 +2373,10 @@ def main():
     app = make_app()
     w = build_window(qa, app)
     w.show()
+    if "--play" in sys.argv:        # ярлык на рабочем столе: сразу запускаем сборку
+        i = sys.argv.index("--play")
+        if len(sys.argv) > i + 1:
+            QTimer.singleShot(900, lambda n=sys.argv[i + 1]: w.play(n) if any(m["name"] == n for m in w.st["instances"]) else w.toast(T("no_such_inst", n), "err"))
     hard_exit(qa.exec())
 
 

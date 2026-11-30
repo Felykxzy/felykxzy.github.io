@@ -85,8 +85,9 @@ class App:
         def run():
             try:
                 r = fn()
-                if ok_text:
-                    self.log(ok_text(r) if callable(ok_text) else ok_text, "ok")
+                msg = (ok_text(r) if callable(ok_text) else ok_text) if ok_text else None
+                if msg:
+                    self.log(msg, "ok")
             except C.LauncherError as e:
                 self.log(str(e), "err")
             except Exception as e:  # noqa
@@ -210,6 +211,10 @@ class App:
             self.I.update(name, played=int(m.get("played", 0)) + secs)
         except Exception:
             pass
+        try:
+            X.record_session(self.root, name, t0, secs)
+        except Exception:
+            pass
         if code not in (0, None) and name not in self.stopped and secs > 3:
             text = "\n".join(self.gamelog.get(name, [])[-200:]) + "\n" + X.newest_crash_text(self.I.game_dir(name), t0)
             self.crash[name] = {"exit": code, "causes": X.analyze_crash(text, code), "at": int(time.time())}
@@ -275,8 +280,10 @@ class App:
             pass
         self.touch()
 
-    def check_updates(self, name):
+    def check_updates(self, name, quiet=False):
         m = self.meta(name)
+        if quiet and (self.busy or self.running(name)):
+            return {"ok": True, "skipped": True}
         try:
             with open(os.path.join(self.I.path(name), "mods-meta.json"), encoding="utf-8") as f:
                 meta = json.load(f)
@@ -300,7 +307,11 @@ class App:
                     out.append({"file": fn_, "title": mm["title"], "pid": mm["pid"], "new": f["filename"]})
             self.updates[name] = out
             return out
-        return self.job("Ищу обновления модов", fn, lambda o: ("Можно обновить модов: %d" % len(o)) if o else "Все моды свежие.")
+        def said(o):
+            if o:
+                return "Можно обновить модов: %d" % len(o)
+            return None if quiet else "Все моды свежие."
+        return self.job("Ищу обновления модов", fn, said)
 
     def apply_updates(self, name):
         m = self.meta(name)
@@ -324,6 +335,29 @@ class App:
             self.updates[name] = []
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+
+    def duplicate(self, name, new_name=None):
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        self.meta(name)
+
+        def fn():
+            return self.I.duplicate(name, new_name)
+        return self.job("Копирую сборку", fn, lambda n: "Готово: сборка «%s»." % n)
+
+    def launch_cmd(self):
+        if getattr(sys, "frozen", False):
+            return [sys.executable]
+        return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "zeksi_qt.py")]
+
+    def shortcut(self, name):
+        self.meta(name)
+        path = X.make_shortcut(name, self.launch_cmd())
+        self.log("Ярлык «%s» лежит на рабочем столе." % name, "ok")
+        return {"path": path}
+
+    def stats(self):
+        return X.stats(self.root, self.I.list())
 
     def backup(self, name):
         self.meta(name)
@@ -580,6 +614,8 @@ def route_get(app, path, q):
         return {"versions": app.release_versions()}
     if path == "/api/instance":
         return app.instance(q.get("name", ""))
+    if path == "/api/stats":
+        return app.stats()
     if path == "/api/search":
         return app.search(q)
     if path == "/api/ping":
@@ -598,6 +634,8 @@ def route_post(app, path, a):
         "/api/updates/check": lambda: app.check_updates(a["name"]),
         "/api/updates/apply": lambda: app.apply_updates(a["name"]),
         "/api/backup": lambda: app.backup(a["name"]),
+        "/api/duplicate": lambda: app.duplicate(a["name"], a.get("new_name")),
+        "/api/shortcut": lambda: app.shortcut(a["name"]),
         "/api/folder": lambda: app.open_folder(a["name"], a.get("sub", "")) or {"ok": True},
         "/api/mem": lambda: app.rename_mem(a) or {"ok": True},
         "/api/delete": lambda: app.delete(a["name"]) or {"ok": True},

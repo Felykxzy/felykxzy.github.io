@@ -60,11 +60,27 @@ def os_arch():
 def default_root():
     if os.environ.get("ZEKSI_ROOT"):
         return os.environ["ZEKSI_ROOT"]
+    home = os.path.expanduser("~")
     if os_name() == "windows":
-        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ZeksiLauncher")
-    if os_name() == "osx":
-        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "ZeksiLauncher")
-    return os.path.join(os.path.expanduser("~"), ".zeksi-launcher")
+        base = os.environ.get("APPDATA", home)
+        new, old = os.path.join(base, "Torchlight"), os.path.join(base, "ZeksiLauncher")
+    elif os_name() == "osx":
+        base = os.path.join(home, "Library", "Application Support")
+        new, old = os.path.join(base, "Torchlight"), os.path.join(base, "ZeksiLauncher")
+    else:
+        new, old = os.path.join(home, ".torchlight"), os.path.join(home, ".zeksi-launcher")
+    return move_old_root(old, new)
+
+
+def move_old_root(old, new):
+    """Старая папка данных переезжает в новую одним переименованием. Если не вышло, живём в старой: ничего не теряется."""
+    if os.path.isdir(new) or not os.path.isdir(old):
+        return new
+    try:
+        os.rename(old, new)
+        return new
+    except OSError:
+        return old
 
 
 def http_get(url, headers=None):
@@ -844,6 +860,20 @@ class Instances:
         with io.open(os.path.join(self.path(name), "instance.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
         return name
+
+    def duplicate(self, name, new_name=None):
+        """Копия сборки: моды, настройки и миры. Время игры и резервные копии не переносятся."""
+        src = self.path(name)
+        if not os.path.isfile(os.path.join(src, "instance.json")):
+            raise LauncherError("Такой сборки нет.")
+        base = safe_name(new_name or ("%s копия" % name))
+        dst_name, n = base, 2
+        while os.path.exists(self.path(dst_name)):
+            dst_name = "%s (%d)" % (base, n)
+            n += 1
+        shutil.copytree(src, self.path(dst_name), ignore=shutil.ignore_patterns("backups"))
+        self.update(dst_name, created=int(time.time()), played=0, last_played=0)
+        return dst_name
 
     def update(self, name, **kw):
         p = os.path.join(self.path(name), "instance.json")

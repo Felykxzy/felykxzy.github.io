@@ -365,3 +365,115 @@ def newest_crash_text(game_dir, since):
             return f.read(60000)
     except IOError:
         return ""
+
+
+# ============================================================ статистика игры
+def _stats_path(root):
+    return os.path.join(root, "stats.json")
+
+
+def record_session(root, name, start, secs):
+    """Запоминаем один заход в игру: какая сборка, когда начали, сколько секунд."""
+    if secs <= 0:
+        return
+    try:
+        with io.open(_stats_path(root), encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    s = d.get("sessions") if isinstance(d.get("sessions"), list) else []
+    s.append({"n": name, "t": int(start), "s": int(secs)})
+    d["sessions"] = s[-3000:]
+    tmp = _stats_path(root) + ".tmp"
+    with io.open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, _stats_path(root))
+
+
+def load_sessions(root):
+    try:
+        with io.open(_stats_path(root), encoding="utf-8") as f:
+            s = json.load(f).get("sessions", [])
+        return [x for x in s if isinstance(x, dict) and isinstance(x.get("s"), int)]
+    except Exception:
+        return []
+
+
+def stats(root, instances, now=None, days=14):
+    """Сводка для страницы «Статистика». instances: список сборок с полем played (секунды за всё время)."""
+    now = int(now or time.time())
+    ses = load_sessions(root)
+    by = [{"name": i["name"], "secs": int(i.get("played", 0))} for i in instances if int(i.get("played", 0)) > 0]
+    by.sort(key=lambda x: -x["secs"])
+    total = sum(x["secs"] for x in by)
+    for x in by:
+        x["pct"] = round(100.0 * x["secs"] / total) if total else 0
+    day_of = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))  # noqa: E731
+    per = {}
+    for x in ses:
+        per[day_of(x["t"])] = per.get(day_of(x["t"]), 0) + x["s"]
+    grid = []
+    for k in range(days - 1, -1, -1):
+        d = day_of(now - k * 86400)
+        grid.append({"day": d, "secs": per.get(d, 0)})
+    week = sum(x["secs"] for x in grid[-7:])
+    return {"total": total, "sessions": len(ses), "longest": max([x["s"] for x in ses] or [0]),
+            "avg": int(sum(x["s"] for x in ses) / len(ses)) if ses else 0, "week": week,
+            "by_instance": by, "days": grid}
+
+
+# ============================================================ ярлык на рабочем столе
+def desktop_dir():
+    if os.environ.get("ZEKSI_DESKTOP"):
+        return os.environ["ZEKSI_DESKTOP"]
+    home = os.path.expanduser("~")
+    if C.os_name() != "windows" and C.os_name() != "osx":
+        try:
+            import subprocess
+            r = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip() and os.path.isdir(r.stdout.strip()):
+                return r.stdout.strip()
+        except Exception:
+            pass
+    return os.path.join(home, "Desktop")
+
+
+def make_shortcut(name, cmd):
+    """Ярлык, который сразу запускает сборку. cmd: команда запуска лаунчера без параметров, например [exe].
+    Возвращает путь к файлу (на Windows файл делает системный скрипт)."""
+    import subprocess
+    full = list(cmd) + ["--play", name]
+    fname = C.safe_name(name)
+    system = C.os_name()
+    if system == "windows" and not os.environ.get("ZEKSI_DESKTOP"):
+        ps = ("$d=[Environment]::GetFolderPath('Desktop');$p=Join-Path $d ($env:TL_NAME+'.lnk');"
+              "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);$s.TargetPath=$env:TL_EXE;"
+              "$s.Arguments=$env:TL_ARGS;$s.IconLocation=$env:TL_EXE+',0';$s.WorkingDirectory=Split-Path $env:TL_EXE;$s.Save()")
+        env = dict(os.environ, TL_NAME=fname, TL_EXE=full[0], TL_ARGS=subprocess.list2cmdline(full[1:]))
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=env, capture_output=True, timeout=30,
+                           creationflags=0x08000000)
+        if r.returncode != 0:
+            raise C.LauncherError("Не удалось создать ярлык.")
+        return fname + ".lnk"
+    d = desktop_dir()
+    os.makedirs(d, exist_ok=True)
+    import shlex
+    line = " ".join(shlex.quote(x) for x in full)
+    if system == "osx":
+        path = os.path.join(d, fname + ".command")
+        body = "#!/bin/bash\nexec %s\n" % line
+    elif system == "windows":      # тест: проверяем только содержимое
+        path = os.path.join(d, fname + ".bat")
+        body = '@echo off\r\nstart "" %s\r\n' % __import__("subprocess").list2cmdline(full)
+    else:
+        path = os.path.join(d, fname + ".desktop")
+        esc = lambda x: '"%s"' % x.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")  # noqa: E731
+        body = ("[Desktop Entry]\nType=Application\nName=%s\nComment=Torchlight\nExec=%s\nTerminal=false\nCategories=Game;\n"
+                % (name, " ".join(esc(x) for x in full)))
+    with io.open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(body)
+    try:
+        os.chmod(path, 0o755)
+    except OSError:
+        pass
+    return path
