@@ -224,7 +224,7 @@ def ago(t):
 
 
 def loader_name(l):
-    return {"vanilla": T("loader_vanilla"), "quilt": "Quilt", "fabric": "Fabric"}.get(l, l)
+    return {"vanilla": T("loader_vanilla"), "quilt": "Quilt", "fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge"}.get(l, l)
 
 
 def mb(n):
@@ -896,7 +896,7 @@ class CreatePage(QWidget):
         self.mc = QComboBox()
         self.mc.setEditable(False)
         self.loader = QComboBox()
-        for k in ("fabric", "quilt", "vanilla"):
+        for k in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
             self.loader.addItem(loader_name(k), k)
         self.size = QComboBox()
         for _, val in P.SIZES:

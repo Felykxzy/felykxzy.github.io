@@ -104,9 +104,41 @@ with tempfile.TemporaryDirectory() as td:
     try: L.install("1.21.1"); assert 0
     except C.LauncherError as e: assert "Библиотеки" in str(e), e
     W["http://x/lib1.jar"] = LIB1
-    # Forge пока нельзя, но говорим честно
-    try: L.install("1.21.1", "forge"); assert 0
-    except C.LauncherError as e: assert "Prism" in str(e)
+    # Forge и NeoForge: берём установщик, запускаем его, читаем созданную версию
+    put(C.FORGE_PROMO, {"promos": {"1.21.1-latest": "52.0.1", "1.21.1-recommended": "52.0.0"}})
+    put(C.FORGE_MAVEN + "/1.21.1-52.0.0/forge-1.21.1-52.0.0-installer.jar", b"FORGEINSTALLER")
+    put(C.NEO_MAVEN + "/maven-metadata.xml", b"<versioning><versions><version>21.1.5</version><version>21.1.172</version><version>21.1.200-beta</version><version>21.0.9</version><version>20.4.1</version></versions></versioning>")
+    put(C.NEO_MAVEN + "/21.1.172/neoforge-21.1.172-installer.jar", b"NEOINSTALLER")
+    ran = []
+    def fake_installer(cmd, cwd):
+        ran.append(cmd)
+        assert cmd[1:3] == ["-jar", cmd[2]] and cmd[-2] == "--installClient" and os.path.isfile(os.path.join(td, "launcher_profiles.json"))
+        assert os.path.isfile(os.path.join(td, "versions", "1.21.1", "1.21.1.jar")), "установщику нужна ванильная игра"
+        vid = "1.21.1-forge-52.0.0" if "forge-1.21.1" in cmd[2] else "neoforge-21.1.172"
+        os.makedirs(os.path.join(td, "versions", vid))
+        made = os.path.join(td, "libraries", "net", "made", "patched", "1", "patched-1.jar")
+        os.makedirs(os.path.dirname(made), exist_ok=True); open(made, "wb").write(b"PATCHED")
+        json.dump({"id": vid, "inheritsFrom": "1.21.1", "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+                   "arguments": {"jvm": ["-DlibraryDirectory=${library_directory}", "-DignoreList=x,${version_name}.jar", "-p", "${library_directory}/a${classpath_separator}b"],
+                                 "game": ["--launchTarget", "forgeclient"]},
+                   "libraries": [{"name": "net.made:patched:1", "downloads": {"artifact": {"path": "net/made/patched/1/patched-1.jar", "url": "", "sha1": "", "size": 0}}},
+                                 {"name": "a:lib1:9", "url": "http://f/"}]}, open(os.path.join(td, "versions", vid, vid + ".json"), "w"))
+        return "ok"
+    L.run_installer = fake_installer
+    fo = L.install("1.21.1", "forge")
+    assert fo["id"] == "1.21.1-forge-52.0.0" and len(ran) == 1
+    assert os.path.isfile(os.path.join(td, "versions", fo["id"], fo["id"] + ".jar")) and fo["jar"].endswith("1.21.1-forge-52.0.0.jar")
+    cmd = L.command(fo, acc, os.path.join(td, "g"))
+    assert "cpw.mods.bootstraplauncher.BootstrapLauncher" in cmd and "forgeclient" in cmd
+    assert "-DlibraryDirectory=" + L.lib_dir in cmd and "-DignoreList=x,1.21.1-forge-52.0.0.jar" in cmd and "${" not in " ".join(cmd)
+    assert any("patched-1.jar" in x for x in cmd[cmd.index("-cp") + 1].split(os.pathsep)), "файл установщика в classpath"
+    L.install("1.21.1", "forge"); assert len(ran) == 1, "второй раз установщик не нужен"
+    no = L.install("1.21.1", "neoforge")
+    assert no["id"] == "neoforge-21.1.172" and len(ran) == 2, "берётся самая новая стабильная версия, не beta"
+    try: L.install("1.19.9", "forge"); assert 0
+    except C.LauncherError as e: assert "1.19.9" in str(e) or "нет" in str(e)
+    try: L.loader_profile("1.21.1", "magic"); assert 0
+    except C.LauncherError as e: assert "Неизвестный" in str(e)
     # запуск: строки вывода доходят
     class P:
         stdout = io.BytesIO("строка 1\nстрока 2\n".encode())

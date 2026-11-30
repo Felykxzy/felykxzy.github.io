@@ -24,6 +24,10 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 JAVA_ALL = "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
 ASSET_URL = "https://resources.download.minecraft.net/"
 LIB_URL = "https://libraries.minecraft.net/"
+FORGE_PROMO = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge"
+NEO_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
+LOADERS = ("fabric", "quilt", "forge", "neoforge")
 FABRIC_META = "https://meta.fabricmc.net/v2"
 QUILT_META = "https://meta.quiltmc.org/v3"
 LAUNCHER_NAME = "Torchlight"
@@ -448,12 +452,14 @@ class Launcher:
 
     def loader_profile(self, mc, loader):
         """(id профиля, json) для Fabric или Quilt."""
+        if loader in ("forge", "neoforge"):
+            return self.install_forge(mc, loader)
         if loader == "fabric":
             base = FABRIC_META
         elif loader == "quilt":
             base = QUILT_META
         else:
-            raise LauncherError("В этом лаунчере пока Fabric и Quilt (и чистая игра). Для Forge и NeoForge используй Prism.")
+            raise LauncherError("Неизвестный загрузчик: %s. Есть Fabric, Quilt, Forge и NeoForge." % loader)
         lst = self.get_json("%s/versions/loader/%s" % (base, urllib.parse.quote(mc)))
         if not lst:
             raise LauncherError("Для Minecraft %s нет %s. Выбери другую версию игры или загрузчик." % (mc, loader))
@@ -466,6 +472,93 @@ class Launcher:
         pick = pick or lst[0]["loader"]["version"]
         prof = self.get_json("%s/versions/loader/%s/%s/profile/json" % (base, urllib.parse.quote(mc), urllib.parse.quote(pick)))
         return prof["id"], prof
+
+    # ---- Forge и NeoForge: официальный установщик делает всю работу, мы его запускаем
+    @staticmethod
+    def _vkey(v):
+        return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-]", v))
+
+    def loader_version(self, mc, loader):
+        if loader == "forge":
+            promos = self.get_json(FORGE_PROMO).get("promos", {})
+            v = promos.get(mc + "-recommended") or promos.get(mc + "-latest")
+            if not v:
+                raise LauncherError("Для Minecraft %s нет Forge. Выбери другую версию игры или загрузчик." % mc)
+            return v
+        parts = mc.split(".")
+        pre = "%s.%s." % (parts[1], parts[2] if len(parts) > 2 else "0")
+        xml = self.get(NEO_MAVEN + "/maven-metadata.xml").decode("utf-8", "replace")
+        vs = [v for v in re.findall(r"<version>([^<]+)</version>", xml) if v.startswith(pre) and "alpha" not in v]
+        stable = [v for v in vs if "beta" not in v]
+        vs = stable or vs
+        if not vs:
+            raise LauncherError("Для Minecraft %s нет NeoForge. Выбери другую версию игры или загрузчик." % mc)
+        return max(vs, key=self._vkey)
+
+    def install_forge(self, mc, loader):
+        cache_p = os.path.join(self.root, "loaders.json")
+        try:
+            with io.open(cache_p, encoding="utf-8") as f:
+                cache = json.load(f)
+        except (IOError, ValueError):
+            cache = {}
+        key = "%s|%s" % (mc, loader)
+        pid = cache.get(key)
+        vj = lambda i: os.path.join(self.versions_dir, i, i + ".json")  # noqa
+        if pid and os.path.isfile(vj(pid)):
+            with io.open(vj(pid), encoding="utf-8") as f:
+                return pid, json.load(f)
+        ver = self.loader_version(mc, loader)
+        if loader == "forge":
+            url = "%s/%s-%s/forge-%s-%s-installer.jar" % (FORGE_MAVEN, mc, ver, mc, ver)
+        else:
+            url = "%s/%s/neoforge-%s-installer.jar" % (NEO_MAVEN, ver, ver)
+        self.log("Скачиваю установщик %s %s" % ("Forge" if loader == "forge" else "NeoForge", ver))
+        inst_jar = os.path.join(self.root, "installers", os.path.basename(url))
+        self.download(url, inst_jar)
+        van, _ = self.resolve(mc, None)       # ванильная версия нужна установщику
+        cl = van["downloads"]["client"]
+        self.download(cl["url"], os.path.join(self.versions_dir, mc, mc + ".jar"), cl.get("sha1"), cl.get("size"))
+        vp = os.path.join(self.versions_dir, mc, mc + ".json")
+        if not os.path.isfile(vp):
+            with io.open(vp, "w", encoding="utf-8") as f:
+                json.dump(self.vanilla_json(mc), f)
+        prof = os.path.join(self.root, "launcher_profiles.json")
+        if not os.path.isfile(prof):
+            with io.open(prof, "w", encoding="utf-8") as f:
+                json.dump({"profiles": {}, "selectedProfile": "", "version": 3}, f)
+        before = set(os.listdir(self.versions_dir))
+        java = self.ensure_java(van)
+        self.log("Устанавливаю %s (это может занять несколько минут)" % ("Forge" if loader == "forge" else "NeoForge"))
+        r = self.run_installer([java, "-jar", inst_jar, "--installClient", self.root], self.root)
+        found = None
+        for d in sorted(set(os.listdir(self.versions_dir)) - before):
+            try:
+                with io.open(vj(d), encoding="utf-8") as f:
+                    j = json.load(f)
+            except (IOError, ValueError):
+                continue
+            if j.get("inheritsFrom") == mc or j.get("id") == d:
+                found = (d, j)
+        if not found:
+            raise LauncherError("Установщик %s не создал версию. Последние строки: %s" % (loader, " | ".join((r or "").strip().splitlines()[-3:])))
+        cache[key] = found[0]
+        with io.open(cache_p, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+        return found
+
+    def run_installer(self, cmd, cwd):
+        kw = {"cwd": cwd, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "timeout": 1800}
+        if os_name() == "windows":
+            kw["creationflags"] = NO_WINDOW
+        try:
+            p = subprocess.run(cmd, **kw)
+        except subprocess.TimeoutExpired:
+            raise LauncherError("Установщик не закончил за 30 минут. Проверь интернет и попробуй ещё раз.")
+        out = p.stdout.decode("utf-8", "replace") if p.stdout else ""
+        if p.returncode != 0:
+            raise LauncherError("Установщик вернул ошибку: " + " | ".join(out.strip().splitlines()[-3:]))
+        return out
 
     def resolve(self, mc, loader=None):
         """Полное описание версии (с загрузчиком, если нужен). Файлы не качает."""
@@ -500,6 +593,9 @@ class Launcher:
                     rel = maven_path(lib["name"] + ":" + nat)
                     out.append((lib.get("url", LIB_URL) + rel, os.path.join(self.lib_dir, *rel.split("/")), None, None, lib))
             art = (dl or {}).get("artifact")
+            if art and not art.get("url"):          # файл создал установщик Forge, качать нечего
+                out.append(("", os.path.join(self.lib_dir, *art["path"].split("/")), None, None, None))
+                continue
             if art:
                 out.append((art["url"], os.path.join(self.lib_dir, *art["path"].split("/")), art.get("sha1"), art.get("size"), None))
             elif not dl and not nat:
@@ -590,9 +686,14 @@ class Launcher:
         jar = os.path.join(self.versions_dir, mc, mc + ".jar")
         self.log("Игра (jar-файл)")
         self.download(cl["url"], jar, cl.get("sha1"), cl.get("size"))
+        if loader in ("forge", "neoforge"):
+            own = os.path.join(self.versions_dir, vid, vid + ".jar")
+            if not os.path.isfile(own):
+                shutil.copyfile(jar, own)
+            jar = own
         files = self.lib_files(ver)
         self.log("Библиотеки: %d" % len(files))
-        self.download_many([(u, p, s, z) for u, p, s, z, _ in files], "Библиотеки")
+        self.download_many([(u, p, s, z) for u, p, s, z, _ in files if u], "Библиотеки")
         ndir = os.path.join(self.versions_dir, vid, "natives")
         for u, p, s, z, lib in files:
             if lib is not None:

@@ -149,8 +149,8 @@ class App:
         name, mcv, loader = a.get("name", ""), (a.get("mc") or "").strip(), a.get("loader", "fabric")
         if not mcv:
             raise C.LauncherError("Выбери версию игры.")
-        if loader not in ("fabric", "quilt", "vanilla"):
-            raise C.LauncherError("Загрузчик: fabric, quilt или без загрузчика.")
+        if loader not in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
+            raise C.LauncherError("Загрузчик: fabric, quilt, forge, neoforge или без загрузчика.")
         key = self.cfg.get("ai_key", "") if a.get("ai") else ""
         if a.get("ai") and not key:
             raise C.LauncherError("Для ИИ нужен ключ OpenRouter: впиши его в настройках.")
