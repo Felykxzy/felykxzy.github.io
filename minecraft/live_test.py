@@ -40,6 +40,11 @@ def game_text(name):
 
 def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\d+", limit=480):
     """Запускаем, ждём строку из markers (обязательно) и строку про картинку (по желанию), потом останавливаем."""
+    for old in (os.path.join(app.I.game_dir(name), "logs", "latest.log"),):
+        try:
+            os.remove(old)                  # иначе прочтём журнал прошлого запуска
+        except OSError:
+            pass
     app.play(name)
     wait_idle()
     t0 = time.time()
