@@ -31,6 +31,19 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     gd = I.game_dir(name)
     o = opts or {}
     inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, o.get("java_path") or None)
+    if meta["loader"] == "fabric":
+        import mc_extras as X
+        manifests = X.fabric_manifests(I.mods_dir(name), I.mods(name))
+        java_rules = [(j["id"], j["depends"]["java"]) for _, _, j in manifests
+                      if isinstance(j.get("depends"), dict) and "java" in j["depends"]]
+        if java_rules:
+            major = C.java_major(inst["java"])
+            if major is None:
+                raise C.LauncherError("Не удалось проверить версию выбранной Java: " + inst["java"])
+            bad = [(mid, rule) for mid, rule in java_rules if X.fabric_version_matches(str(major), rule) is False]
+            if bad:
+                raise C.LauncherError("Java %s не подходит: %s. Выбери подходящую Java в настройках или замени мод." %
+                                      (major, "; ".join("%s требует %s" % (mid, rule) for mid, rule in bad)))
     L.log("Запускаю игру как %s" % acc["name"])
     import shlex
     jvm = shlex.split(o.get("jvm_args") or "") + shlex.split(meta.get("jvm_args") or "")
@@ -101,6 +114,15 @@ def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_
             record_meta(I, real, [m for m in b.mods if m["title"] not in bad])
         else:
             log("Моды не нашлись. Сборка создана пустой, их можно добавить на вкладке «Моды».")
+    if loader == "fabric":
+        import mc_extras as X
+        issues = X.fabric_preflight(I.mods_dir(real), I.mods(real), minecraft=mc)
+        hard = [i for i in issues if i["kind"] != "conflicts"]
+        if hard:
+            warning = "Сборка скачана, но требует исправлений: " + "; ".join(
+                "%s: %s %s" % (i["mod"], i["target"], i["required"]) for i in hard[:20])
+            log(warning)
+            report = (report or "") + "\n" + warning
     return real, report
 
 
