@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppName=Zexora Launcher
 AppId=Torchlight
-AppVersion=1.2.0-dev
+AppVersion=2.0.0-dev
 AppPublisher=Zexora
 DefaultDirName={localappdata}\Programs\Torchlight
 DefaultGroupName=Torchlight

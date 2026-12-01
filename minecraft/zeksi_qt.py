@@ -994,6 +994,7 @@ class InstancePage(QWidget):
         self.inc_b.hide()
         r2.addWidget(self.dep_b)
         r2.addWidget(self.inc_b)
+        r2.addWidget(btn(T("change_mod_version"), "", self.change_mod_version))
         r2.addWidget(btn(T("remove_selected"), "danger", self.remove_sel))
         l1.addLayout(r2)
         self.tabs.addTab(t1, T("tab_mods"))
@@ -1071,6 +1072,10 @@ class InstancePage(QWidget):
             self.ver_ld.addItem(loader_name(k), k)
         vr.addWidget(self.ver_mc)
         vr.addWidget(self.ver_ld)
+        self.loader_pin = QLineEdit()
+        self.loader_pin.setPlaceholderText(T("loader_version_auto"))
+        self.loader_pin.setMaximumWidth(175)
+        vr.addWidget(self.loader_pin)
         vr.addWidget(btn(T("ver_change"), "", self.change_ver))
         vr.addStretch(1)
         l5.addLayout(vr)
@@ -1172,6 +1177,7 @@ class InstancePage(QWidget):
             self.ver_mc.setCurrentText(cur)
         put(self.win.app.versions or [])
         self.ver_ld.setCurrentIndex(max(0, self.ver_ld.findData(m["loader"])))
+        self.loader_pin.setText(m.get("loader_version") or "")
         if self.win.app.versions is None and not OFFLINE:
             run_async(self.win.app.release_versions, lambda vs: put(vs) if self.name == m["name"] else None, lambda e: None)
 
@@ -1185,7 +1191,7 @@ class InstancePage(QWidget):
             return
         if not self.win.ask(T("ver_ask", mc, loader_name(ld)), T("ver_change")):
             return
-        if self.win.guard(lambda: self.win.app.change_version(self.name, mc, ld)) is not None:
+        if self.win.guard(lambda: self.win.app.change_version(self.name, mc, ld, self.loader_pin.text())) is not None:
             self.win.toast(T("ver_done"), "")
 
     def fill_mods(self, mods):
@@ -1336,6 +1342,28 @@ class InstancePage(QWidget):
 
     def apply_upd(self):
         self.win.guard(lambda: self.win.app.apply_updates(self.name))
+
+    def change_mod_version(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        if len(rows) != 1:
+            self.win.toast(T("pick_mod"), "err")
+            return
+        mod = self.mods[rows[0]]
+        name = self.name
+        if not mod.get("pid") or mod.get("src") not in ("Modrinth", "CurseForge"):
+            self.win.toast(T("unknown_mod_source"), "err")
+            return
+        def choose(versions):
+            if self.name != name or not versions:
+                return
+            labels = ["%s · %s [%s]" % (v["name"], v["type"], v["id"]) for v in versions]
+            current = next((i for i,v in enumerate(versions) if str(v["id"]) == str(mod.get("version_id"))), 0)
+            selected, ok = QInputDialog.getItem(self, mod["title"], T("change_mod_version"), labels, current, False)
+            if ok:
+                self.win.guard(lambda: self.win.app.add_mod({"instance": name, "source": mod["src"], "id": mod["pid"],
+                    "title": mod["title"], "version_id": versions[labels.index(selected)]["id"], "replace_file": mod["file"]}))
+        run_async(lambda: self.win.app.mod_versions(name, mod["src"], str(mod["pid"])), choose,
+                  lambda e: self.win.toast(str(e), "err"))
 
     def remove_sel(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
@@ -1824,7 +1852,7 @@ class SettingsDialog(QDialog):
             build_id = str(build_info.BUILD_ID)
         except ImportError:
             branch, build_date, build_id = "local", "unknown", ""
-        version = "1.2.0-dev" if branch == "torchlight-dev" else C.LAUNCHER_VERSION
+        version = C.LAUNCHER_VERSION
         v.addWidget(lab("Zexora  " + version, "h2"))
         details = "Branch: %s\nBuild: %s\nBuilt (UTC): %s" % (branch, build_id[:12] or "local", build_date)
         info = lab(details, "muted", True)

@@ -50,7 +50,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "1.2.0-dev"
+LAUNCHER_VERSION = "2.0.0-dev"
 NO_WINDOW = 0x08000000
 
 
@@ -429,10 +429,15 @@ class Launcher:
             elif not data:
                 err = "пустой файл"
             else:
-                tmp = path + ".part"
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, path)
+                import tempfile
+                fd, tmp = tempfile.mkstemp(prefix=".download-", suffix=".part", dir=os.path.dirname(path))
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
                 return True
             time.sleep(self.retry_wait * (attempt + 1))
         raise LauncherError("Файл повреждается при скачивании (%s): %s" % (err, url))
@@ -694,6 +699,54 @@ class Launcher:
         if n == "osx":
             return "mac-os-arm64" if a == "arm64" else "mac-os"
         return "linux-i386" if a == "x86" else "linux"
+
+    def java_candidates(self):
+        """Discover installed Java executables in standard locations and launcher runtimes."""
+        import glob
+        exe = "java.exe" if os_name() == "windows" else "java"
+        candidates = [shutil.which("java")]
+        if os.environ.get("JAVA_HOME"):
+            candidates.append(os.path.join(os.environ["JAVA_HOME"], "bin", exe))
+        patterns = [os.path.join(self.runtime_dir, "*", "*", "*", "bin", exe),
+                    os.path.join(self.runtime_dir, "*", "*", "*", "jre.bundle", "Contents", "Home", "bin", exe)]
+        if os_name() == "windows":
+            for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+                if base:
+                    for vendor in ("Java", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "Zulu", "Programs/Eclipse Adoptium"):
+                        patterns.append(os.path.join(base, vendor, "*", "bin", exe))
+        else:
+            patterns.extend(("/usr/lib/jvm/*/bin/java", "/Library/Java/JavaVirtualMachines/*/Contents/Home/bin/java",
+                             os.path.expanduser("~/.sdkman/candidates/java/*/bin/java")))
+        for pattern in patterns:
+            candidates.extend(glob.glob(pattern))
+        seen = set()
+        for path in candidates:
+            if path and os.path.isfile(path):
+                key = os.path.normcase(os.path.realpath(path))
+                if key not in seen:
+                    seen.add(key)
+                    yield path
+
+    def compatible_java(self, ver, rules, selected, allow_switch=True):
+        """Choose a Java satisfying declared Fabric predicates and Minecraft minimum.
+        Prefer the game's default, then discovered compatible local installations.
+        """
+        import mc_extras as X
+        minimum = (ver.get("javaVersion") or {}).get("majorVersion")
+        def compatible(path):
+            major = java_major(path)
+            return major is not None and (not minimum or major >= minimum) and all(
+                X.fabric_version_matches(str(major), rule) is True for _, rule in rules)
+        if compatible(selected):
+            return selected
+        if allow_switch:
+            for path in self.java_candidates():
+                if path != selected and compatible(path):
+                    self.log("Подобрана Java %s: %s" % (java_major(path), path))
+                    return path
+        requirements = "; ".join("%s: %s" % (mid, rule) for mid, rule in rules)
+        raise LauncherError("Нет подтверждённо совместимой Java. Minecraft: %s; моды: %s. Выбери подходящую Java или версии модов." %
+                            (minimum or "?", requirements or "—"))
 
     def ensure_java(self, ver):
         """Путь к java: берём Java от Mojang (нужной версии), если не вышло, системную."""

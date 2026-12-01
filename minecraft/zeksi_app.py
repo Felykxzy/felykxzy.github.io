@@ -236,7 +236,7 @@ class App:
             base = fn[:-9] if off else fn
             mm = meta.get(base, {})
             g = graph.get(fn, {})
-            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "size": os.path.getsize(os.path.join(md, fn)),
+            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "pid": mm.get("pid", ""), "version_id": mm.get("version_id"), "size": os.path.getsize(os.path.join(md, fn)),
                          "enabled": not off, "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
         bdir = os.path.join(self.I.path(name), "backups")
         backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
@@ -384,12 +384,15 @@ class App:
     def add_mod(self, a):
         name, src, mid = a.get("instance", ""), a.get("source", "Modrinth"), str(a.get("id", ""))
         item = self.cf_cache.get(mid) if src == "CurseForge" else {"id": mid, "title": a.get("title", mid)}
-        if item is None:
-            raise C.LauncherError("Обнови поиск и попробуй снова.")
-
         def fn():
             self._ensure_mutable(name)
-            return ZL.add_one_mod(self.I, self.net_factory(), name, src, item, self.log, version_id=a.get("version_id"))
+            selected = item
+            if selected is None and src == "CurseForge" and mid.isdigit():
+                selected = self.net_factory().cf("/mods/" + mid).get("data")
+            if selected is None:
+                raise C.LauncherError("Обнови поиск и попробуй снова.")
+            return ZL.add_one_mod(self.I, self.net_factory(), name, src, selected, self.log,
+                                  version_id=a.get("version_id"), replace_file=a.get("replace_file"))
         self.meta(name)
         return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t))
 
@@ -456,12 +459,12 @@ class App:
                 b.add_mr(u["pid"], u["title"], "обновление")
                 if not b.mods:
                     continue
-                b.install_to(self.I.game_dir(name))
-                if not b.bad:
-                    ZL.record_meta(self.I, name, b.mods)
-                    if u["file"] not in [x["filename"] for x in b.mods]:
-                        self.remove_mod(name, u["file"])
+                try:
+                    self._ensure_mutable(name)
+                    ZL.install_mod_transaction(self.I, name, b, m, "Modrinth", str(u["pid"]), u["file"])
                     done += 1
+                except C.LauncherError as e:
+                    self.log(str(e), "err")
             self.updates[name] = []
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
@@ -709,7 +712,7 @@ class App:
         self.log("Выключено неподходящих модов: %d" % n, "ok")
         return {"ok": True, "n": n}
 
-    def change_version(self, name, mc, loader):
+    def change_version(self, name, mc, loader, loader_version=None):
         self._ensure_mutable(name)
         m = self.meta(name)
         if self.running(name):
@@ -719,7 +722,13 @@ class App:
             raise C.LauncherError("Неизвестный загрузчик.")
         if not mc or not all(ch.isalnum() or ch in ".-_" for ch in mc):
             raise C.LauncherError("Версия игры написана странно.")
-        if (mc, loader) == (m["mc"], m["loader"]):
+        import re
+        loader_version = str(loader_version or "").strip() or None
+        if loader == "vanilla":
+            loader_version = None
+        if loader_version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", loader_version):
+            raise C.LauncherError("Некорректная версия загрузчика.")
+        if (mc, loader, loader_version) == (m["mc"], m["loader"], m.get("loader_version")):
             raise C.LauncherError("Версия и загрузчик те же, менять нечего.")
         md = self.I.mods_dir(name)
         if os.path.isdir(md) and self.I.mods(name):
@@ -729,7 +738,7 @@ class App:
                 keep = os.path.join(self.I.path(name), "mods-backup-%s-%s-%d" % (m["mc"], m["loader"], n))
                 n += 1
             shutil.copytree(md, keep)
-        self.I.update(name, mc=mc, loader=loader, loader_version=None)
+        self.I.update(name, mc=mc, loader=loader, loader_version=loader_version)
         self.updates.pop(name, None)
         self.incompat.pop(name, None)
         self.log("Сборка «%s»: теперь %s, %s. Старые моды сохранены в папке mods-backup-…" % (name, mc, loader), "ok")
