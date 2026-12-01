@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Проверка и установка новой версии лаунчера (через релиз на GitHub)."""
 import json
+import hashlib
+import shutil
 import os
 import re
 import subprocess
@@ -84,7 +86,7 @@ def check(fetch=None, build=None, suffix=None, branch=None):
         url = a["browser_download_url"]
         if dev and not url.startswith("https://github.com/" + REPO + "/releases/download/" + rel["tag_name"] + "/"):
             return None
-        return {"build": target, "url": url, "name": a["name"], "size": a.get("size", 0), "auto": suf == "Setup.exe"}
+        return {"build": target, "url": url, "name": a["name"], "size": a.get("size", 0), "digest": a.get("digest"), "auto": suf == "Setup.exe"}
     except Exception:
         return None
 
@@ -92,8 +94,13 @@ def check(fetch=None, build=None, suffix=None, branch=None):
 def download(info, progress=None, opener=None):
     """Скачивает установщик во временную папку, проверяет размер. Возвращает путь."""
     opener = opener or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Torchlight"}), timeout=60))
-    dest = os.path.join(tempfile.mkdtemp(prefix="torchlight-up-"), info["name"])
+    name = info["name"]
+    if not name or os.path.basename(name) != name or "/" in name or chr(92) in name:
+        raise C.LauncherError("Некорректное имя обновления.")
+    folder = tempfile.mkdtemp(prefix="torchlight-up-")
+    dest = os.path.join(folder, name)
     got = 0
+    digest = hashlib.sha256()
     try:
         with opener(info["url"]) as r, open(dest, "wb") as f:
             while True:
@@ -102,12 +109,19 @@ def download(info, progress=None, opener=None):
                     break
                 f.write(b)
                 got += len(b)
+                digest.update(b)
                 if progress:
                     progress(got, info.get("size", 0))
     except Exception as e:  # noqa
+        shutil.rmtree(folder, ignore_errors=True)
         raise C.LauncherError("Обновление не скачалось: %s" % e)
     if info.get("size") and got != info["size"]:
+        shutil.rmtree(folder, ignore_errors=True)
         raise C.LauncherError("Обновление скачалось не полностью (%d из %d байт). Попробуй ещё раз." % (got, info["size"]))
+    expected = info.get("digest")
+    if expected and expected.lower() != "sha256:" + digest.hexdigest():
+        shutil.rmtree(folder, ignore_errors=True)
+        raise C.LauncherError("Контрольная сумма обновления не совпадает.")
     return dest
 
 

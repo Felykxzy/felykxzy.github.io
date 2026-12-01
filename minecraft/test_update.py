@@ -36,3 +36,12 @@ assert U.check(dev_fetch, "1234567890abcdef", "Setup.exe", branch="torchlight-de
 def older_fetch(url):
     return b'{"status":"behind"}' if "/compare/" in url else dev_fetch(url)
 assert U.check(older_fetch, "abcdef1234567890", "Setup.exe", branch="torchlight-dev") is None
+
+# GitHub asset digest must be verified when provided.
+import hashlib
+assert U.download({"url":"u","name":"a.exe","size":4,"digest":"sha256:"+hashlib.sha256(b"DATA").hexdigest()}, opener=lambda u: R(b"DATA"))
+try:
+    U.download({"url":"u","name":"a.exe","size":4,"digest":"sha256:"+"0"*64}, opener=lambda u: R(b"DATA"))
+    assert False
+except C.LauncherError as e:
+    assert "Контрольная сумма" in str(e)

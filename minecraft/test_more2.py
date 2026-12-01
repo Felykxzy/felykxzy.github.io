@@ -227,3 +227,45 @@ with tempfile.TemporaryDirectory() as td:
     assert any(t["id"] == exclusive["task_id"] and t["status"] == "done" for t in tasks)
     assert any(t["id"] == queued["task_id"] and t["status"] == "cancelled" for t in tasks)
 print("Task queue: parallel independent jobs, exclusive barrier, queued cancellation")
+
+# Selection must respect both Java constraints and explicit user override.
+with tempfile.TemporaryDirectory() as td:
+    L = C.Launcher(root=td)
+    with patch("mc_core.java_major", side_effect=lambda p: {"j21":21,"j25":25}.get(p)), patch.object(L, "java_candidates", return_value=iter(["j25"])):
+        assert L.compatible_java({"javaVersion":{"majorVersion":21}}, [("c2me",">=25")], "j21") == "j25"
+        try:
+            L.compatible_java({"javaVersion":{"majorVersion":21}}, [("c2me",">=25")], "j21", allow_switch=False)
+            assert False
+        except C.LauncherError:
+            pass
+
+# Replacement is transactional: reject conflicts without losing the installed version.
+import zeksi_launcher as ZL
+with tempfile.TemporaryDirectory() as td:
+    I = C.Instances(td)
+    n = I.create("Replacement", "1.21.1", "fabric")
+    md = I.mods_dir(n)
+    def mod_bytes(version, breaks=None):
+        return jar({"fabric.mod.json":json.dumps({"id":"example","version":version,"breaks":breaks or {}})})
+    old = mod_bytes("1")
+    with open(os.path.join(md,"old.jar"), "wb") as f:
+        f.write(old)
+    with open(os.path.join(md,"other.jar"), "wb") as f:
+        f.write(fabric("other"))
+    ZL.record_meta(I,n,[{"filename":"old.jar","title":"Example","src":"Modrinth","pid":"example-project","version_id":"one"}])
+    def builder(data):
+        b = P.Builder(Net({}, {"https://x/new.jar":data}),"1.21.1","fabric",lambda _:None,base_opt=False)
+        b.mods = [{"filename":"new.jar","title":"Example","src":"Modrinth","pid":"example-project","version_id":"two",
+                   "url":"https://x/new.jar","sha1":hashlib.sha1(data).hexdigest(),"size":len(data),"why":"test"}]
+        return b
+    try:
+        ZL.install_mod_transaction(I,n,builder(mod_bytes("2",{"other":"*"})),I.list()[0],"Modrinth","example-project","old.jar")
+        assert False
+    except C.LauncherError:
+        pass
+    assert open(os.path.join(md,"old.jar"),"rb").read() == old
+    assert not os.path.exists(os.path.join(md,"new.jar"))
+    ZL.install_mod_transaction(I,n,builder(mod_bytes("2")),I.list()[0],"Modrinth","example-project","old.jar")
+    assert I.mods(n) == ["new.jar","other.jar"]
+    assert any(os.path.isfile(os.path.join(I.path(n),"backups",d,"old.jar")) for d in os.listdir(os.path.join(I.path(n),"backups")))
+print("Java selection and transactional mod replacement verified")

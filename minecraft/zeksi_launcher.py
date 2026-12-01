@@ -30,6 +30,13 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     acc = refresh_account(accounts, auth)
     gd = I.game_dir(name)
     o = opts or {}
+    if meta["loader"] == "fabric":
+        import mc_extras as X
+        issues = X.fabric_preflight(I.mods_dir(name), I.mods(name), minecraft=meta["mc"])
+        hard = [i for i in issues if i["kind"] != "conflicts"]
+        if hard:
+            raise C.LauncherError("Исправь несовместимые моды перед запуском: " + "; ".join(
+                "%s → %s (%s)" % (i["mod"], i["target"], i["required"]) for i in hard[:12]))
     inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, meta.get("java_path") or o.get("java_path") or None, loader_version=meta.get("loader_version"))
     if meta["loader"] == "fabric":
         import mc_extras as X

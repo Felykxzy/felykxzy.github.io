@@ -2770,7 +2770,8 @@ class MainWindow(QMainWindow):
                 self.open_instance(name)
             buttons.addWidget(btn(T("missing_window"), "primary", manage))
             buttons.addWidget(btn(T("cancel"), "", dialog.reject))
-            buttons.addWidget(btn("Launch anyway", "", dialog.accept))
+            if all(i["kind"] == "conflicts" for i in issues):
+                buttons.addWidget(btn("Launch anyway", "", dialog.accept))
             layout.addLayout(buttons)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return

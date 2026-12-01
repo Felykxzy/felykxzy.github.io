@@ -744,6 +744,26 @@ class Launcher:
                 if path != selected and compatible(path):
                     self.log("Подобрана Java %s: %s" % (java_major(path), path))
                     return path
+        if allow_switch:
+            # Only use runtimes actually advertised by Mojang for this platform.
+            try:
+                catalog = self.get_json(JAVA_ALL).get(self.java_platform()) or {}
+                for component, entries in catalog.items():
+                    if not re.fullmatch(r"[A-Za-z0-9_-]+", component) or not entries:
+                        continue
+                    version = str((entries[0].get("version") or {}).get("name", ""))
+                    match = re.match(r"(?:1\.)?(\d+)", version)
+                    if not match:
+                        continue
+                    major = int(match.group(1))
+                    if (minimum and major < minimum) or not all(X.fabric_version_matches(str(major), rule) is True for _, rule in rules):
+                        continue
+                    candidate = self.ensure_java({"javaVersion": {"component": component, "majorVersion": major}})
+                    if compatible(candidate):
+                        self.log("Подобрана Java из каталога Mojang: %s" % major)
+                        return candidate
+            except Exception as e:
+                self.log("Не удалось подобрать дополнительную Java из каталога Mojang: %s" % e)
         requirements = "; ".join("%s: %s" % (mid, rule) for mid, rule in rules)
         raise LauncherError("Нет подтверждённо совместимой Java. Minecraft: %s; моды: %s. Выбери подходящую Java или версии модов." %
                             (minimum or "?", requirements or "—"))
