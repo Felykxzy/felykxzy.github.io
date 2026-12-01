@@ -111,7 +111,8 @@ def _imp_mr(z, I, net, log, path):
     if not mc:
         raise C.LauncherError("В сборке не указана версия Minecraft.")
     loader = next((k for k, v in DEP_KEY.items() if v in dep), "vanilla")
-    name = I.create(idx.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader)
+    pin = dep.get(DEP_KEY.get(loader, ""))
+    name = I.create(idx.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin if pin and pin != "*" else None)
     gd = I.game_dir(name)
     log("Создана сборка «%s» (%s, %s)" % (name, mc, loader))
     jobs, metas = [], []
@@ -155,15 +156,16 @@ def _imp_cf(z, I, net, log, path):
     mf = json.loads(z.read("manifest.json").decode("utf-8-sig"))
     mcd = mf["minecraft"]
     mc = mcd.get("version")
-    loader = "vanilla"
-    for ml in mcd.get("modLoaders", []):
+    loader, pin = "vanilla", None
+    for ml in sorted(mcd.get("modLoaders", []), key=lambda item: not item.get("primary")):
         lid = ml.get("id", "")
         for k in ("neoforge", "forge", "fabric", "quilt"):
-            if lid.startswith(k):
-                loader = k
-                if ml.get("primary"):
-                    break
-    name = I.create(mf.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader)
+            if lid.startswith(k + "-"):
+                loader, pin = k, lid[len(k) + 1:]
+                break
+        if loader != "vanilla":
+            break
+    name = I.create(mf.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin)
     gd = I.game_dir(name)
     log("Создана сборка «%s» (%s, %s)" % (name, mc, loader))
     files = [f for f in mf.get("files", []) if f.get("required", True)]
@@ -209,7 +211,7 @@ def _imp_prism(z, I, net, log, path):
     cfgp = next((n for n in names if n.endswith("instance.cfg")), None)
     root = (mk or cfgp)
     root = root[:root.rfind("/") + 1] if "/" in root else ""
-    mc, loader = None, "vanilla"
+    mc, loader, pin = None, "vanilla", None
     if mk:
         pack = json.loads(z.read(mk).decode("utf-8-sig"))
         rev = {v: k for k, v in P.LOADER_UID.items()}
@@ -218,13 +220,14 @@ def _imp_prism(z, I, net, log, path):
                 mc = c.get("version")
             elif c.get("uid") in rev:
                 loader = rev[c["uid"]]
+                pin = c.get("version")
     nm = ""
     if cfgp:
         m = re.search(r"^name=(.*)$", z.read(cfgp).decode("utf-8-sig", "replace"), re.M)
         nm = m.group(1).strip() if m else ""
     if not mc:
         raise C.LauncherError("В экземпляре Prism не найдена версия Minecraft.")
-    name = I.create(nm or os.path.splitext(os.path.basename(path))[0], mc, loader)
+    name = I.create(nm or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin)
     gd = I.game_dir(name)
     n = 0
     for sub in (".minecraft/", "minecraft/"):
@@ -245,7 +248,9 @@ def export_pack(I, L, name, out_path, log, with_worlds=False):
         raise C.LauncherError("Нет такой сборки.")
     dep = {"minecraft": meta["mc"]}
     loader = meta["loader"]
-    if loader != "vanilla":
+    if loader != "vanilla" and meta.get("loader_version"):
+        dep[DEP_KEY[loader]] = meta["loader_version"]
+    elif loader != "vanilla":
         try:
             if loader in ("forge", "neoforge"):
                 dep[DEP_KEY[loader]] = L.loader_version(meta["mc"], loader)

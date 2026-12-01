@@ -617,7 +617,7 @@ class App:
                 keep = os.path.join(self.I.path(name), "mods-backup-%s-%s-%d" % (m["mc"], m["loader"], n))
                 n += 1
             shutil.copytree(md, keep)
-        self.I.update(name, mc=mc, loader=loader)
+        self.I.update(name, mc=mc, loader=loader, loader_version=None)
         self.updates.pop(name, None)
         self.incompat.pop(name, None)
         self.log("Сборка «%s»: теперь %s, %s. Старые моды сохранены в папке mods-backup-…" % (name, mc, loader), "ok")

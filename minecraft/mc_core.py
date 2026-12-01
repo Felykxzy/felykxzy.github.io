@@ -485,16 +485,24 @@ class Launcher:
             f.write(data)
         return json.loads(data.decode("utf-8"))
 
-    def loader_profile(self, mc, loader):
+    def loader_profile(self, mc, loader, loader_version=None):
         """(id профиля, json) для Fabric или Quilt."""
+        if loader_version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", loader_version):
+            raise LauncherError("Некорректная версия загрузчика.")
         if loader in ("forge", "neoforge"):
-            return self.install_forge(mc, loader)
+            return self.install_forge(mc, loader, loader_version)
         if loader == "fabric":
             base = FABRIC_META
         elif loader == "quilt":
             base = QUILT_META
         else:
             raise LauncherError("Неизвестный загрузчик: %s. Есть Fabric, Quilt, Forge и NeoForge." % loader)
+        if loader_version:
+            prof = self.get_json("%s/versions/loader/%s/%s/profile/json" % (
+                base, urllib.parse.quote(mc, safe=""), urllib.parse.quote(loader_version, safe="")))
+            if not prof.get("id"):
+                raise LauncherError("Не удалось загрузить заданную версию загрузчика: " + loader_version)
+            return prof["id"], prof
         lst = self.get_json("%s/versions/loader/%s" % (base, urllib.parse.quote(mc)))
         if not lst:
             raise LauncherError("Для Minecraft %s нет %s. Выбери другую версию игры или загрузчик." % (mc, loader))
@@ -530,20 +538,20 @@ class Launcher:
             raise LauncherError("Для Minecraft %s нет NeoForge. Выбери другую версию игры или загрузчик." % mc)
         return max(vs, key=self._vkey)
 
-    def install_forge(self, mc, loader):
+    def install_forge(self, mc, loader, loader_version=None):
         cache_p = os.path.join(self.root, "loaders.json")
         try:
             with io.open(cache_p, encoding="utf-8") as f:
                 cache = json.load(f)
         except (IOError, ValueError):
             cache = {}
-        key = "%s|%s" % (mc, loader)
+        key = "%s|%s" % (mc, loader) + ("|" + loader_version if loader_version else "")
         pid = cache.get(key)
         vj = lambda i: os.path.join(self.versions_dir, i, i + ".json")  # noqa
         if pid and os.path.isfile(vj(pid)):
             with io.open(vj(pid), encoding="utf-8") as f:
                 return pid, json.load(f)
-        ver = self.loader_version(mc, loader)
+        ver = loader_version or self.loader_version(mc, loader)
         if loader == "forge":
             url = "%s/%s-%s/forge-%s-%s-installer.jar" % (FORGE_MAVEN, mc, ver, mc, ver)
         else:
@@ -575,6 +583,15 @@ class Launcher:
                 continue
             if j.get("inheritsFrom") == mc or j.get("id") == d:
                 found = (d, j)
+        if not found and loader_version:
+            expected = ("%s-forge-%s" % (mc, ver)) if loader == "forge" else ("neoforge-" + ver)
+            try:
+                with io.open(vj(expected), encoding="utf-8") as f:
+                    profile = json.load(f)
+                if profile.get("id") == expected and profile.get("inheritsFrom") == mc:
+                    found = (expected, profile)
+            except (IOError, ValueError):
+                pass
         if not found:
             raise LauncherError("Установщик %s не создал версию. Последние строки: %s" % (loader, " | ".join((r or "").strip().splitlines()[-3:])))
         cache[key] = found[0]
@@ -595,12 +612,12 @@ class Launcher:
             raise LauncherError("Установщик вернул ошибку: " + " | ".join(out.strip().splitlines()[-3:]))
         return out
 
-    def resolve(self, mc, loader=None):
+    def resolve(self, mc, loader=None, loader_version=None):
         """Полное описание версии (с загрузчиком, если нужен). Файлы не качает."""
         van = self.vanilla_json(mc)
         if not loader or loader == "vanilla":
             return normalize(van), mc
-        pid, prof = self.loader_profile(mc, loader)
+        pid, prof = self.loader_profile(mc, loader, loader_version)
         p = os.path.join(self.versions_dir, pid, pid + ".json")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with io.open(p, "w", encoding="utf-8") as f:
@@ -711,10 +728,10 @@ class Launcher:
             return sysj
         raise LauncherError("Не нашёл Java и не смог скачать. Проверь интернет и попробуй ещё раз.")
 
-    def install(self, mc, loader=None, game_dir=None, java_path=None):
+    def install(self, mc, loader=None, game_dir=None, java_path=None, loader_version=None):
         """Скачивает всё нужное для запуска. Возвращает описание установки."""
         self.log("Версия Minecraft %s%s" % (mc, (", " + loader) if loader and loader != "vanilla" else ""))
-        ver, vid = self.resolve(mc, loader)
+        ver, vid = self.resolve(mc, loader, loader_version)
         cl = ver.get("downloads", {}).get("client")
         if not cl:
             raise LauncherError("У версии нет клиента для скачивания.")
@@ -868,7 +885,7 @@ class Instances:
                     pass
         return out
 
-    def create(self, name, mc, loader="fabric", mem=4096):
+    def create(self, name, mc, loader="fabric", mem=4096, loader_version=None):
         name = safe_name(name)
         base, n = name, 2
         while os.path.exists(self.path(name)):
@@ -876,6 +893,8 @@ class Instances:
             n += 1
         os.makedirs(self.mods_dir(name))
         meta = {"mc": mc, "loader": loader or "vanilla", "mem": mem, "created": int(time.time())}
+        if loader_version and loader != "vanilla":
+            meta["loader_version"] = loader_version
         with io.open(os.path.join(self.path(name), "instance.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
         return name
@@ -899,8 +918,15 @@ class Instances:
         with io.open(p, encoding="utf-8") as f:
             d = json.load(f)
         d.update(kw)
-        with io.open(p, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=2)
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix=".instance-", suffix=".tmp", dir=os.path.dirname(p))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
     def mods(self, name):
         d = self.mods_dir(name)

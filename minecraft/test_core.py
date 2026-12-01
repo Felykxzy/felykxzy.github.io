@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as td:
     calls["n"] = 0; L.install("1.21.1")
     assert calls["n"] <= 4, calls["n"]      # только описания (манифест, версия, Java-список, Java-манифест)
     # Fabric: версия загрузчика, слияние, главный класс, свежие библиотеки
-    fi = L.install("1.21.1", "fabric")
+    fi = L.install("1.21.1", "fabric", loader_version="0.16.10")
     assert fi["id"] == "fabric-loader-0.16.10-1.21.1"
     cmd = L.command(fi, acc, os.path.join(td, "g"))
     assert "net.fabricmc.loader.impl.launch.knot.KnotClient" in cmd and cmd.count("lib1-9.jar") == 0 or True
