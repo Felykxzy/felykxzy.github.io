@@ -10,9 +10,9 @@ def activity(state, started):
     if running:
         i = max(running, key=lambda x: x.get("last", 0))
         return dict(details="Minecraft " + str(i["mc"]), state="%s | %s mods" % (i["loader"], i["mods"]),
-                    start=int(i.get("last") or started), large_image="torchlight", large_text="Torchlight")
+                    start=int(i.get("last") or started), large_image="torchlight", large_text="Zexora")
     return dict(details="In the launcher", state="Minecraft Launcher", start=started,
-                large_image="torchlight", large_text="Torchlight")
+                large_image="torchlight", large_text="Zexora")
 
 
 class Presence:
