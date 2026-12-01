@@ -1,7 +1,8 @@
 ﻿[Setup]
-AppName=Torchlight
-AppVersion=2.0
-AppPublisher=Torchlight
+AppName=Zexora Launcher
+AppId=Torchlight
+AppVersion=1.2.0-dev
+AppPublisher=Zexora
 DefaultDirName={localappdata}\Programs\Torchlight
 DefaultGroupName=Torchlight
 PrivilegesRequired=lowest
@@ -21,10 +22,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 russian.Desktop=Добавить ярлык на рабочий стол
 russian.Shortcuts=Ярлыки:
-russian.RunNow=Запустить Torchlight
+russian.RunNow=Запустить Zexora
 english.Desktop=Create a desktop shortcut
 english.Shortcuts=Shortcuts:
-english.RunNow=Start Torchlight
+english.RunNow=Start Zexora
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Shortcuts}"
