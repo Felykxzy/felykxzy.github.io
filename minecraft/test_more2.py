@@ -171,3 +171,35 @@ with tempfile.TemporaryDirectory() as td:
     assert not app.missing_deps(n), app.missing_deps(n)
     assert "library.jar" in app.I.mods(n)
 print("missing dependency: Modrinth parent hash lookup verified")
+
+# Regression: the two real Fabric errors reported by a user.
+with tempfile.TemporaryDirectory() as td:
+    def write_mod(fn, metadata, extra=None):
+        data = {"fabric.mod.json": json.dumps(metadata)}
+        data.update(extra or {})
+        with open(os.path.join(td, fn), "wb") as f:
+            f.write(jar(data))
+    write_mod("sodium.jar", {"id": "sodium", "version": "0.8.13+mc1.21.1", "breaks": {"betterend": "<=21.0.11"}})
+    write_mod("betterend.jar", {"id": "betterend", "version": "21.0.11"})
+    nested = jar({"fabric.mod.json": json.dumps({"id": "c2me-opts-natives-math", "version": "0.4.0-alpha.0.30+1.21.1", "depends": {"java": ">=25"}})})
+    write_mod("c2me.jar", {"id": "c2me", "version": "0.4.0", "jars": [{"file": "META-INF/jars/native.jar"}]}, {"META-INF/jars/native.jar": nested})
+    write_mod("justhammers.jar", {"id": "justhammers", "version": "26.3.0.1", "depends": {"nanitelibrary": ">=26.3.0.6"}})
+    files = sorted(os.listdir(td))
+    issues = X.fabric_preflight(td, files, java_version=21, minecraft="1.21.1")
+    actual = {(i["kind"], i["mod"], i["target"]) for i in issues}
+    assert ("breaks", "sodium", "betterend") in actual, issues
+    assert ("version", "c2me-opts-natives-math", "java") in actual, issues
+    assert ("missing", "justhammers", "nanitelibrary") in actual, issues
+    assert not any(i["target"] == "java" for i in X.fabric_preflight(td, files, java_version=25))
+    write_mod("nanite.jar", {"id": "nanitelibrary", "version": "26.3.0.5"})
+    assert any(i["kind"] == "version" and i["target"] == "nanitelibrary" for i in X.fabric_preflight(td, sorted(os.listdir(td))))
+    write_mod("nanite.jar", {"id": "nanitelibrary", "version": "26.3.0.6"})
+    assert not any(i["target"] == "nanitelibrary" for i in X.fabric_preflight(td, sorted(os.listdir(td))))
+print("Fabric preflight: Sodium/Better End, nested C2ME Java 25, missing and wrong Nanite Library verified")
+
+from unittest.mock import patch
+from types import SimpleNamespace
+for output, expected in [('openjdk version "25.0.1"', 25), ('java version "1.8.0_451"', 8), ('openjdk version "21.0.9"', 21), ("unknown", None)]:
+    with patch("mc_core.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="", stderr=output)):
+        assert C.java_major("java") == expected
+print("Java major version parser verified")
