@@ -31,32 +31,62 @@ def asset_suffix():
     return "linux.tar.gz"
 
 
-def check(fetch=None, build=None, suffix=None):
-    """Новая версия есть -> {"build","url","name","size","auto"}; иначе None. Без сети тоже None."""
-    # Experimental builds must not auto-downgrade to the stable release.
-    if build is None:
+def check(fetch=None, build=None, suffix=None, branch=None):
+    """Check only the current release channel. Dev releases never use stable."""
+    if branch is None and build is None:
         try:
             import build_info
-            if getattr(build_info, "BUILD_BRANCH", "") == "torchlight-dev":
-                return None
+            branch = getattr(build_info, "BUILD_BRANCH", "")
         except ImportError:
             pass
     build = current_build() if build is None else build
     if not build:
-        return None              # запуск из исходников: сравнивать не с чем
-    fetch = fetch or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Torchlight", "Accept": "application/vnd.github+json"}), timeout=15).read())
+        return None
+    fetch = fetch or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Zexora", "Accept": "application/vnd.github+json"}), timeout=15).read())
+    suf = suffix or asset_suffix()
+    dev = branch == "torchlight-dev"
     try:
-        rel = json.loads(fetch(API).decode("utf-8"))
+        if dev:
+            releases = json.loads(fetch("https://api.github.com/repos/%s/releases?per_page=100" % REPO).decode("utf-8"))
+            candidates = []
+            for item in releases:
+                tag = item.get("tag_name", "")
+                if item.get("draft") or not item.get("prerelease") or not re.fullmatch(r"torchlight-dev-[0-9a-f]{12}", tag):
+                    continue
+                if item.get("target_commitish") != "torchlight-dev" and not str(item.get("target_commitish", "")).startswith(tag[-12:]):
+                    continue
+                if any(x.get("name", "").endswith(suf) for x in item.get("assets", [])):
+                    candidates.append(item)
+            if not candidates:
+                return None
+            # Compare Git commit ancestry, not release publication order (CI can finish out of order).
+            rel = None
+            for candidate in sorted(candidates, key=lambda x: x.get("published_at") or "", reverse=True):
+                target = candidate["tag_name"][-12:]
+                if build.startswith(target):
+                    continue
+                comparison = json.loads(fetch("https://api.github.com/repos/%s/compare/%s...%s" % (REPO, build, target)).decode("utf-8"))
+                if comparison.get("status") == "ahead":
+                    rel = candidate
+                    break
+            if rel is None:
+                return None
+            target = rel["tag_name"][-12:]
+        else:
+            rel = json.loads(fetch(API).decode("utf-8"))
+            m = re.search(r"build:\s*([0-9a-f]{7,40})", rel.get("body") or "")
+            if not m or m.group(1)[:7] == build[:7]:
+                return None
+            target = m.group(1)
+        a = next((x for x in rel.get("assets", []) if x.get("name", "").endswith(suf)), None)
+        if not a:
+            return None
+        url = a["browser_download_url"]
+        if dev and not url.startswith("https://github.com/" + REPO + "/releases/download/" + rel["tag_name"] + "/"):
+            return None
+        return {"build": target, "url": url, "name": a["name"], "size": a.get("size", 0), "auto": suf == "Setup.exe"}
     except Exception:
         return None
-    m = re.search(r"build:\s*([0-9a-f]{7,40})", rel.get("body") or "")
-    if not m or m.group(1)[:7] == build[:7]:
-        return None
-    suf = suffix or asset_suffix()
-    a = next((x for x in rel.get("assets", []) if x.get("name", "").endswith(suf)), None)
-    if not a:
-        return None
-    return {"build": m.group(1), "url": a["browser_download_url"], "name": a["name"], "size": a.get("size", 0), "auto": suf == "Setup.exe"}
 
 
 def download(info, progress=None, opener=None):
