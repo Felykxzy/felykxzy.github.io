@@ -1,0 +1,69 @@
+2026-12-01 10:10:30,920 main WARN Advanced terminal features are not available in this environment
+[10:10:31] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, Tester, --version, 1.20.1-forge-47.4.28, --gameDir, /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft, --assetsDir, /tmp/tl-live-mbt0nl66/assets, --assetIndex, 5, --uuid, f3d28cb0-7225-3cb1-baeb-2dadd2be89ae, --accessToken, ❄❄❄❄❄❄❄❄, --clientId, --xuid, --userType, legacy, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.28, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412]
+[10:10:31] [main/INFO] [cp.mo.mo.Launcher/MODLAUNCHER]: ModLauncher 10.0.9+10.0.9+main.dcd20f30 starting: java version 17.0.21.1 by Microsoft; OS Linux arch amd64 version 7.0.0-1020-azure
+[10:10:31] [main/WARN] [ne.mi.fm.lo.FMLConfig/CORE]: Configuration file /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft/config/fml.toml is not correct. Correcting
+[10:10:31] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowSkipGLVersions] was corrected from null to []
+[10:10:31] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowLogHelpMessage] was corrected from null to true
+[10:10:31] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowSquir] was corrected from null to false
+[10:10:31] [main/INFO] [ne.mi.fm.lo.FMLConfig/CORE]: Incorrect key [earlyWindowShowCPU] was corrected from null to false
+[10:10:31] [main/INFO] [ne.mi.fm.lo.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow
+[10:10:31] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.6
+[10:10:31] [main/INFO] [EARLYDISPLAY/]: If this message is the only thing at the bottom of your log before a crash, you probably have a driver issue.
+
+Possible solutions:
+A) Make sure Minecraft is set to prefer high performance graphics in the OS and/or driver control panel
+B) Check for driver updates on the graphics brand's website
+C) Try reinstalling your graphics drivers
+D) If still not working after trying all of the above, ask for further help on the Forge forums or Discord
+
+You can safely ignore this message if the game starts up successfully.
+[10:10:31] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.5
+[10:10:31] [main/INFO] [EARLYDISPLAY/]: Requested GL version 4.5 got version 4.5
+[10:10:31] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/tmp/tl-live-mbt0nl66/libraries/org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar%2388!/ Service=ModLauncher Env=CLIENT
+[10:10:31] [pool-2-thread-1/INFO] [EARLYDISPLAY/]: GL info: llvmpipe (LLVM 21.1.8, 256 bits) GL version 4.5 (Core Profile) Mesa 26.0.8-1ubuntu0.3, Mesa
+[10:10:31] [main/WARN] [ne.mi.fm.lo.mo.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/fmlcore/1.20.1-47.4.28/fmlcore-1.20.1-47.4.28.jar is missing mods.toml file
+[10:10:31] [main/WARN] [ne.mi.fm.lo.mo.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/javafmllanguage/1.20.1-47.4.28/javafmllanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[10:10:31] [main/WARN] [ne.mi.fm.lo.mo.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/lowcodelanguage/1.20.1-47.4.28/lowcodelanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[10:10:31] [main/WARN] [ne.mi.fm.lo.mo.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/mclanguage/1.20.1-47.4.28/mclanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[10:10:31] [main/INFO] [ne.mi.fm.lo.mo.JarInJarDependencyLocator/]: No dependencies to load found. Skipping!
+[10:10:33] [main/INFO] [cp.mo.mo.LaunchServiceHandler/MODLAUNCHER]: Launching target 'forgeclient' with arguments [--version, 1.20.1-forge-47.4.28, --gameDir, /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft, --assetsDir, /tmp/tl-live-mbt0nl66/assets, --uuid, f3d28cb0-7225-3cb1-baeb-2dadd2be89ae, --username, Tester, --assetIndex, 5, --accessToken, ❄❄❄❄❄❄❄❄, --clientId, --xuid, --userType, legacy, --versionType, release]
+[10:10:37] [Datafixer Bootstrap/INFO] [mojang/DataFixerBuilder]: 188 Datafixer optimizations took 270 milliseconds
+[10:10:39] [Render thread/WARN] [minecraft/VanillaPackResourcesBuilder]: Assets URL 'union:/tmp/tl-live-mbt0nl66/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar%23146!/assets/.mcassetsroot' uses unexpected schema
+[10:10:39] [Render thread/WARN] [minecraft/VanillaPackResourcesBuilder]: Assets URL 'union:/tmp/tl-live-mbt0nl66/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar%23146!/data/.mcassetsroot' uses unexpected schema
+[10:10:39] [Render thread/INFO] [mojang/YggdrasilAuthenticationService]: Environment: authHost='https://authserver.mojang.com', accountsHost='https://api.mojang.com', sessionHost='https://sessionserver.mojang.com', servicesHost='https://api.minecraftservices.com', name='PROD'
+[10:10:39] [Render thread/INFO] [minecraft/Minecraft]: Setting user: Tester
+[10:10:39] [Render thread/INFO] [minecraft/Minecraft]: Backend library: LWJGL version 3.3.1 build 7
+[01Dec2026 10:10:31.073] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--username, Tester, --version, 1.20.1-forge-47.4.28, --gameDir, /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft, --assetsDir, /tmp/tl-live-mbt0nl66/assets, --assetIndex, 5, --uuid, f3d28cb0-7225-3cb1-baeb-2dadd2be89ae, --accessToken, ❄❄❄❄❄❄❄❄, --clientId, --xuid, --userType, legacy, --versionType, release, --launchTarget, forgeclient, --fml.forgeVersion, 47.4.28, --fml.mcVersion, 1.20.1, --fml.forgeGroup, net.minecraftforge, --fml.mcpVersion, 20230612.114412]
+[01Dec2026 10:10:31.077] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher 10.0.9+10.0.9+main.dcd20f30 starting: java version 17.0.21.1 by Microsoft; OS Linux arch amd64 version 7.0.0-1020-azure
+[01Dec2026 10:10:31.175] [main/WARN] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Configuration file /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft/config/fml.toml is not correct. Correcting
+[01Dec2026 10:10:31.177] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowSkipGLVersions] was corrected from null to []
+[01Dec2026 10:10:31.178] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowLogHelpMessage] was corrected from null to true
+[01Dec2026 10:10:31.178] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowSquir] was corrected from null to false
+[01Dec2026 10:10:31.179] [main/INFO] [net.minecraftforge.fml.loading.FMLConfig/CORE]: Incorrect key [earlyWindowShowCPU] was corrected from null to false
+[01Dec2026 10:10:31.193] [main/INFO] [net.minecraftforge.fml.loading.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow
+[01Dec2026 10:10:31.279] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.6
+[01Dec2026 10:10:31.279] [main/INFO] [EARLYDISPLAY/]: If this message is the only thing at the bottom of your log before a crash, you probably have a driver issue.
+
+Possible solutions:
+A) Make sure Minecraft is set to prefer high performance graphics in the OS and/or driver control panel
+B) Check for driver updates on the graphics brand's website
+C) Try reinstalling your graphics drivers
+D) If still not working after trying all of the above, ask for further help on the Forge forums or Discord
+
+You can safely ignore this message if the game starts up successfully.
+[01Dec2026 10:10:31.329] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.5
+[01Dec2026 10:10:31.352] [main/INFO] [EARLYDISPLAY/]: Requested GL version 4.5 got version 4.5
+[01Dec2026 10:10:31.422] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.5 Source=union:/tmp/tl-live-mbt0nl66/libraries/org/spongepowered/mixin/0.8.5/mixin-0.8.5.jar%2388!/ Service=ModLauncher Env=CLIENT
+[01Dec2026 10:10:31.457] [pool-2-thread-1/INFO] [EARLYDISPLAY/]: GL info: llvmpipe (LLVM 21.1.8, 256 bits) GL version 4.5 (Core Profile) Mesa 26.0.8-1ubuntu0.3, Mesa
+[01Dec2026 10:10:31.708] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/fmlcore/1.20.1-47.4.28/fmlcore-1.20.1-47.4.28.jar is missing mods.toml file
+[01Dec2026 10:10:31.709] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/javafmllanguage/1.20.1-47.4.28/javafmllanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[01Dec2026 10:10:31.711] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/lowcodelanguage/1.20.1-47.4.28/lowcodelanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[01Dec2026 10:10:31.712] [main/WARN] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Mod file /tmp/tl-live-mbt0nl66/libraries/net/minecraftforge/mclanguage/1.20.1-47.4.28/mclanguage-1.20.1-47.4.28.jar is missing mods.toml file
+[01Dec2026 10:10:31.757] [main/INFO] [net.minecraftforge.fml.loading.moddiscovery.JarInJarDependencyLocator/]: No dependencies to load found. Skipping!
+[01Dec2026 10:10:33.161] [main/INFO] [cpw.mods.modlauncher.LaunchServiceHandler/MODLAUNCHER]: Launching target 'forgeclient' with arguments [--version, 1.20.1-forge-47.4.28, --gameDir, /tmp/tl-live-mbt0nl66/instances/Фордж/minecraft, --assetsDir, /tmp/tl-live-mbt0nl66/assets, --uuid, f3d28cb0-7225-3cb1-baeb-2dadd2be89ae, --username, Tester, --assetIndex, 5, --accessToken, ❄❄❄❄❄❄❄❄, --clientId, --xuid, --userType, legacy, --versionType, release]
+[01Dec2026 10:10:37.329] [Datafixer Bootstrap/INFO] [com.mojang.datafixers.DataFixerBuilder/]: 188 Datafixer optimizations took 270 milliseconds
+[01Dec2026 10:10:39.183] [Render thread/WARN] [net.minecraft.server.packs.VanillaPackResourcesBuilder/]: Assets URL 'union:/tmp/tl-live-mbt0nl66/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar%23146!/assets/.mcassetsroot' uses unexpected schema
+[01Dec2026 10:10:39.184] [Render thread/WARN] [net.minecraft.server.packs.VanillaPackResourcesBuilder/]: Assets URL 'union:/tmp/tl-live-mbt0nl66/libraries/net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-srg.jar%23146!/data/.mcassetsroot' uses unexpected schema
+[01Dec2026 10:10:39.199] [Render thread/INFO] [com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService/]: Environment: authHost='https://authserver.mojang.com', accountsHost='https://api.mojang.com', sessionHost='https://sessionserver.mojang.com', servicesHost='https://api.minecraftservices.com', name='PROD'
+[01Dec2026 10:10:39.205] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Setting user: Tester
+[01Dec2026 10:10:39.312] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Backend library: LWJGL version 3.3.1 build 7
