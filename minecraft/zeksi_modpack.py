@@ -65,7 +65,7 @@ BASE_OPT = {
 
 
 def norm(s):
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    return "".join(c for c in s.casefold() if c.isalnum())
 
 
 def parse_wish(text):
@@ -74,6 +74,11 @@ def parse_wish(text):
     for part in re.split(r"[,;\n]+", text or ""):
         p = part.strip()
         if not p:
+            continue
+        if p.startswith("mod:"):
+            name = p[4:].strip()
+            if name and name not in names:
+                names.append(name)
             continue
         low = p.lower()
         hit = False
@@ -243,7 +248,7 @@ class Builder:
             return True
         if pid in self.incompat:
             self.log("  - %s: пропускаю, он не дружит с «%s»" % (title, self.incompat[pid]))
-            return True
+            return False
         v = self.mr_version(pid)
         if not v:
             return False
@@ -254,7 +259,7 @@ class Builder:
         deps = v.get("dependencies") or []
         if any(d.get("dependency_type") == "incompatible" and ("mr:" + str(d.get("project_id"))) in self.seen_ids for d in deps):
             self.log("  - %s: не дружит с уже добавленным модом, пропускаю" % title)
-            return True
+            return False
         self.seen_ids.add(key)
         self.seen.add(norm(title))
         hs = f.get("hashes") or {}
@@ -270,7 +275,9 @@ class Builder:
                 if d.get("dependency_type") == "required" and d.get("project_id"):
                     try:
                         p = self.net.json("%s/project/%s" % (MR, d["project_id"]))
-                    except Exception:
+                    except Exception as e:
+                        self.log("  ! Не удалось проверить зависимость %s: %s" % (d["project_id"], e))
+                        lost = lost or d["project_id"]
                         continue
                     if not self.add_mr(d["project_id"], p.get("title", d["project_id"]), "нужен для «%s»" % title, depth + 1) and not lost:
                         lost = p.get("title", d["project_id"])
@@ -325,15 +332,37 @@ class Builder:
                         pass
         return True
 
+    def resolve_mr_name(self, name, why):
+        """Exact project slug/title first; libraries are valid named results."""
+        wanted = norm(name)
+        if not wanted:
+            return False
+        slug = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")
+        if slug:
+            try:
+                p = self.net.json(MR + "/project/" + urllib.parse.quote(slug, safe=""))
+                if p.get("project_type") == "mod" and wanted in (norm(p.get("title", "")), norm(p.get("slug", ""))):
+                    if self.add_mr(p["id"], p["title"], why):
+                        return True
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    self.log("  Modrinth: %s" % e)
+            except Exception as e:
+                self.log("  Modrinth: %s" % e)
+        hits = self.mr_search_full(name, limit=50, libs=True).get("hits", [])
+        for h in hits:
+            if wanted in (norm(h.get("title", "")), norm(h.get("slug", "")), norm(h.get("project_id", ""))):
+                if self.add_mr(h["project_id"], h["title"], why):
+                    return True
+        return False
+
     # --- по названию: сначала Modrinth, потом CurseForge ---
     def add_by_name(self, name, why):
         if len(self.mods) >= self.max_total:
             return
         try:
-            for h in self.mr_search(name, limit=5):
-                if norm(name) in norm(h["title"]) or norm(h["title"]) in norm(name):
-                    if self.add_mr(h["project_id"], h["title"], why):
-                        return
+            if self.resolve_mr_name(name, why):
+                return
         except Exception as e:
             self.log("  Modrinth не ответил на «%s»: %s" % (name, e))
         if self.cf_ok():
@@ -797,7 +826,7 @@ def ai_pick(net, key, model, text, mc, loader, want=12):
     kws = [dict(GENRES)[g][0] for g in (o.get("genres") or []) if g in AI_KEYS]
     if not mods and not kws:
         raise RuntimeError("ИИ ничего не подобрал. Опиши подробнее.")
-    return ", ".join(mods + kws), str(o.get("note") or "")
+    return ", ".join(["mod:" + m for m in mods] + kws), str(o.get("note") or "")
 
 
 def detect_instance(folder):
