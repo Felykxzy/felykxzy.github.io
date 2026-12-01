@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Torchlight — настоящее окно Windows на Qt (PySide6), как у Prism.
 Внутри тот же движок (zeksi_app.App), что и раньше: сборки, моды, игра, аккаунты."""
+import json
 import os
+import re
 import sys
 import threading
 import time
@@ -573,7 +575,7 @@ class Toasts:
 
 # ============================================================== каталог модов
 class ResultRow(QFrame):
-    def __init__(self, it, installed, on_add, icon_cache):
+    def __init__(self, it, installed, on_add, icon_cache, add_text=None):
         super().__init__()
         self.setObjectName("row")
         h = QHBoxLayout(self)
@@ -595,7 +597,7 @@ class ResultRow(QFrame):
             b = btn("✓ " + T("installed"), "", None)
             b.setEnabled(False)
         else:
-            b = btn("+ " + T("add"), "primary", lambda: on_add(it, b))
+            b = btn("+ " + (add_text or T("add")), "primary", lambda: on_add(it, b))
         b.setMinimumWidth(110)
         h.addWidget(b)
         url = it.get("icon") or ""
@@ -943,6 +945,8 @@ class InstancePage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.table.setShowGrid(False)
+        self._fill = False
+        self.table.itemChanged.connect(self.on_check)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -951,6 +955,12 @@ class InstancePage(QWidget):
         r2 = QHBoxLayout()
         self.mods_hint = lab("", "muted")
         r2.addWidget(self.mods_hint, 1)
+        self.dep_b = btn("", "", self.install_missing)
+        self.dep_b.hide()
+        self.inc_b = btn("", "", self.off_incompat)
+        self.inc_b.hide()
+        r2.addWidget(self.dep_b)
+        r2.addWidget(self.inc_b)
         r2.addWidget(btn(T("remove_selected"), "danger", self.remove_sel))
         l1.addLayout(r2)
         self.tabs.addTab(t1, T("tab_mods"))
@@ -1008,6 +1018,20 @@ class InstancePage(QWidget):
         form.addRow(T("memory"), mrow)
         form.addRow(T("jvm_args"), self.jvm)
         l5.addLayout(form)
+        l5.addWidget(lab(T("ver_group"), "h3"))
+        vr = QHBoxLayout()
+        self.ver_mc = QComboBox()
+        self.ver_mc.setEditable(True)
+        self.ver_mc.setMinimumWidth(130)
+        self.ver_ld = QComboBox()
+        for k in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
+            self.ver_ld.addItem(loader_name(k), k)
+        vr.addWidget(self.ver_mc)
+        vr.addWidget(self.ver_ld)
+        vr.addWidget(btn(T("ver_change"), "", self.change_ver))
+        vr.addStretch(1)
+        l5.addLayout(vr)
+        l5.addWidget(lab(T("ver_note"), "muted", True))
         self.mem_hint = lab("", "muted", True)
         l5.addWidget(self.mem_hint)
         l5.addWidget(lab(T("inst_settings_hint"), "muted", True))
@@ -1066,6 +1090,9 @@ class InstancePage(QWidget):
         if self.upd:
             self.upd_b.setText(T("apply_updates_n", len(self.upd)))
         self.fill_mods(d["mods"])
+        inc = d.get("incompat") or []
+        self.inc_b.setVisible(bool(inc))
+        self.inc_b.setText(T("disable_incompat_n", len(inc)))
         self.backups.clear()
         for b in d["backups"]:
             self.backups.addItem(b)
@@ -1079,16 +1106,84 @@ class InstancePage(QWidget):
             if first:
                 self.mem.setValue(int(m.get("mem", 4096)))
                 self.jvm.setText(m.get("jvm_args", ""))
+                self.fill_versions(m)
+
+    def fill_versions(self, m):
+        def put(vs):
+            cur = m["mc"]
+            self.ver_mc.clear()
+            self.ver_mc.addItems(list(vs) if cur in vs else [cur] + list(vs))
+            self.ver_mc.setCurrentText(cur)
+        put(self.win.app.versions or [])
+        self.ver_ld.setCurrentIndex(max(0, self.ver_ld.findData(m["loader"])))
+        if self.win.app.versions is None and not OFFLINE:
+            run_async(self.win.app.release_versions, lambda vs: put(vs) if self.name == m["name"] else None, lambda e: None)
+
+    def change_ver(self):
+        mc, ld = self.ver_mc.currentText().strip(), self.ver_ld.currentData()
+        m = self.win.app.meta(self.name)
+
+        def key(v):
+            return tuple(int(x) for x in re.findall(r"\d+", v))
+        if key(mc) and key(mc) < key(m["mc"]) and not self.win.ask(T("ver_down"), T("ver_change")):
+            return
+        if not self.win.ask(T("ver_ask", mc, loader_name(ld)), T("ver_change")):
+            return
+        if self.win.guard(lambda: self.win.app.change_version(self.name, mc, ld)) is not None:
+            self.win.toast(T("ver_done"), "")
 
     def fill_mods(self, mods):
         self.mods = mods
+        self._fill = True
         self.table.setRowCount(len(mods))
+        grey = QBrush(QColor(128, 134, 146))
         for i, md in enumerate(mods):
-            self.table.setItem(i, 0, QTableWidgetItem(md["title"]))
-            self.table.setItem(i, 1, QTableWidgetItem(md["src"] or "—"))
-            self.table.setItem(i, 2, QTableWidgetItem(mb(md["size"])))
-        self.mods_hint.setText(T("mods_total", len(mods)) if mods else T("no_mods_yet"))
+            on = md.get("enabled", True)
+            text = md["title"] + ("" if on else "  (%s)" % T("mod_off")) + ("  ⚠" if md.get("missing") else "")
+            it = QTableWidgetItem(text)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            tips = []
+            if md.get("missing"):
+                tips.append(T("mod_needs", ", ".join(md["missing"])))
+            if md.get("needed_by"):
+                tips.append(T("mod_needed_by", ", ".join(md["needed_by"])))
+            if tips:
+                it.setToolTip("\n".join(tips))
+            cells = [it, QTableWidgetItem(md["src"] or "—"), QTableWidgetItem(mb(md["size"]))]
+            for c, cell in enumerate(cells):
+                if not on:
+                    cell.setForeground(grey)
+                self.table.setItem(i, c, cell)
+        self._fill = False
+        miss = sorted({d for md in mods for d in md.get("missing", [])})
+        self.dep_b.setVisible(bool(miss))
+        self.dep_b.setText(T("install_missing_n", len(miss)))
+        self.mods_hint.setText(T("mods_total", sum(1 for md in mods if md.get("enabled", True))) if mods else T("no_mods_yet"))
         self.apply_filter()
+
+    def on_check(self, item):
+        if self._fill or item.column() != 0 or item.row() >= len(self.mods):
+            return
+        md = self.mods[item.row()]
+        want = item.checkState() == Qt.CheckState.Checked
+        if want == md.get("enabled", True):
+            return
+        undo = False
+        if not want and md.get("needed_by") and not self.win.ask(T("ask_off_needed", ", ".join(md["needed_by"])), T("mod_turn_off")):
+            undo = True
+        elif self.win.guard(lambda: self.win.app.toggle_mod(self.name, md["file"], want)) is None:
+            undo = True
+        if undo:
+            self._fill = True
+            item.setCheckState(Qt.CheckState.Checked if md.get("enabled", True) else Qt.CheckState.Unchecked)
+            self._fill = False
+
+    def install_missing(self):
+        self.win.guard(lambda: self.win.app.install_missing(self.name))
+
+    def off_incompat(self):
+        self.win.guard(lambda: self.win.app.disable_incompatible(self.name))
 
     def apply_filter(self):
         q = self.filter.text().strip().lower()
@@ -1146,6 +1241,9 @@ class InstancePage(QWidget):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         if not rows:
             self.win.toast(T("pick_mod"), "")
+            return
+        need = sorted({n for r in rows for n in self.mods[r].get("needed_by", [])})
+        if need and not self.win.ask(T("ask_rm_needed", ", ".join(need)), T("delete")):
             return
         for r in rows:
             self.win.guard(lambda r=r: self.win.app.remove_mod(self.name, self.mods[r]["file"]))
@@ -2077,6 +2175,94 @@ class ShowcasePage(QWidget):
             self.win.open_instance(self.sel)
 
 
+# ============================================================== каталог сборок
+class PackBrowserPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.offset, self.total, self.token, self.loaded = win, 0, 0, 0, False
+        self.icons = {}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(32, 24, 32, 12)
+        v.setSpacing(10)
+        v.addWidget(lab(T("packs_title"), "h1"))
+        v.addWidget(lab(T("packs_sub"), "muted", True))
+        top = QHBoxLayout()
+        self.q = QLineEdit()
+        self.q.setPlaceholderText(T("search_modpacks"))
+        self.q.setClearButtonEnabled(True)
+        self.src = QComboBox()
+        self.src.addItems(["Modrinth", "CurseForge"])
+        top.addWidget(self.q, 1)
+        top.addWidget(self.src)
+        v.addLayout(top)
+        self.hint = lab("", "muted")
+        v.addWidget(self.hint)
+        self.list = QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list.setSpacing(6)
+        self.list.setStyleSheet("QListWidget{border:none;background:transparent;} QListWidget::item{padding:0;}")
+        v.addWidget(self.list, 1)
+        self.more = btn(T("show_more"), "", self.load_more)
+        self.more.hide()
+        v.addWidget(self.more)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(450)
+        self.timer.timeout.connect(self.reset)
+        self.q.textChanged.connect(lambda *_: self.timer.start())
+        self.src.currentIndexChanged.connect(lambda *_: self.reset())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not self.loaded and not OFFLINE:
+            self.reset()
+
+    def reset(self):
+        self.offset = 0
+        self.list.clear()
+        self.fetch()
+
+    def load_more(self):
+        self.offset += 30
+        self.fetch()
+
+    def fetch(self):
+        self.loaded = True
+        self.token += 1
+        tok = self.token
+        q = {"q": self.q.text(), "source": self.src.currentText(), "offset": self.offset}
+        self.hint.setText(T("searching"))
+        self.more.hide()
+
+        def ok(r):
+            if tok != self.token:
+                return
+            for it in r["items"]:
+                row = ResultRow(it, False, self.add, self.icons, T("install"))
+                li = QListWidgetItem()
+                li.setSizeHint(QSize(100, 70))
+                self.list.addItem(li)
+                self.list.setItemWidget(li, row)
+            self.total = r["total"]
+            self.hint.setText(T("found_n", self.total) if r["items"] or self.offset else T("nothing_found"))
+            self.more.setVisible(self.list.count() < self.total and bool(r["items"]))
+
+        def err(e):
+            if tok == self.token:
+                self.hint.setText(str(e))
+        run_async(lambda: self.win.app.modpack_search(q), ok, err)
+
+    def add(self, it, b):
+        try:
+            self.win.app.modpack_install({"source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+            b.setEnabled(False)
+            b.setText(T("adding"))
+            self.win.toast(T("installing_pack"), "")
+        except Exception as e:  # noqa
+            self.win.toast(str(e), "err")
+
+
 class MainWindow(QMainWindow):
     def __init__(self, app):
         super().__init__()
@@ -2129,7 +2315,7 @@ class MainWindow(QMainWindow):
         sv.addLayout(logo)
         sv.addSpacing(14)
         self.nav = {}
-        for key, text, fn in (("library", "▦   " + T("library"), self.go_library), ("catalog", "⌕   " + T("tab_catalog"), self.go_catalog),
+        for key, text, fn in (("library", "▦   " + T("library"), self.go_library), ("catalog", "⌕   " + T("tab_catalog"), self.go_catalog), ("packs", "⬇   " + T("nav_packs"), self.go_packs),
                               ("create", "＋   " + T("new_inst"), self.go_create), ("stats", "▤   " + T("stats"), self.go_stats)):
             b = btn(text, "nav", fn)
             self.nav[key] = b
@@ -2159,7 +2345,8 @@ class MainWindow(QMainWindow):
         self.p_inst = InstancePage(self)
         self.p_create = CreatePage(self)
         self.p_stats = StatsPage(self)
-        for p in (self.p_lib, self.p_inst, self.p_create, self.p_stats):
+        self.p_packs = PackBrowserPage(self)
+        for p in (self.p_lib, self.p_inst, self.p_create, self.p_stats, self.p_packs):
             self.pages.addWidget(p)
         right.addWidget(self.pages, 1)
         # консоль
@@ -2213,7 +2400,7 @@ class MainWindow(QMainWindow):
         h.addWidget(lab("Torchlight", "h2"))
         h.addSpacing(18)
         self.nav2 = {}
-        for key, text, fn in (("library", T("library"), self.go_library), ("catalog", T("tab_catalog"), self.go_catalog),
+        for key, text, fn in (("library", T("library"), self.go_library), ("catalog", T("tab_catalog"), self.go_catalog), ("packs", T("nav_packs"), self.go_packs),
                               ("stats", T("stats"), self.go_stats), ("create", T("new_inst"), self.go_create)):
             b = btn(text, "pill", fn)
             self.nav2[key] = b
@@ -2239,6 +2426,12 @@ class MainWindow(QMainWindow):
         self.view = "library"
         self.pages.setCurrentIndex(0)
         self.set_nav("library")
+        self.update_quick()
+
+    def go_packs(self):
+        self.view = "packs"
+        self.pages.setCurrentIndex(4)
+        self.set_nav("packs")
         self.update_quick()
 
     def go_stats(self):
@@ -2470,6 +2663,16 @@ def demo_state(app):
             ENG.X.record_session(app.root, n, now - (k * 86400 * 1) - 7200, secs)
         for n, secs in (("Выживание с магией", 26400), ("Лёгкая для слабого ПК", 2700), ("Техно-мир", 9900), ("Чистая игра", 1500)):
             app.I.update(n, played=secs)
+    md = app.I.mods_dir("Выживание с магией")
+    if not os.listdir(md):
+        import zipfile as _z
+        for fn, mid, deps in (("sodium-0.6.jar", "sodium", []), ("lithium-0.14.jar", "lithium", []), ("modmenu-11.jar", "modmenu", ["fabric-api"]),
+                              ("create-fabric.jar", "create", ["porting_lib"]), ("iris-1.8.jar.disabled", "iris", ["sodium"])):
+            with _z.ZipFile(os.path.join(md, fn), "w") as z:
+                z.writestr("fabric.mod.json", json.dumps({"schemaVersion": 1, "id": mid, "name": mid, "depends": {d: "*" for d in deps}}))
+        json.dump({"sodium-0.6.jar": {"title": "Sodium", "src": "Modrinth", "pid": "sodium"}, "lithium-0.14.jar": {"title": "Lithium", "src": "Modrinth", "pid": "lithium"},
+                   "modmenu-11.jar": {"title": "Mod Menu", "src": "Modrinth", "pid": "modmenu"}, "create-fabric.jar": {"title": "Create", "src": "Modrinth", "pid": "create"},
+                   "iris-1.8.jar": {"title": "Iris Shaders", "src": "Modrinth", "pid": "iris"}}, open(os.path.join(app.I.path("Выживание с магией"), "mods-meta.json"), "w"))
     app.versions = ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4"]
 
 
@@ -2540,6 +2743,8 @@ def shots(outdir, lang="ru", theme="dark"):
     snap("4c-shaders")
     w.go_stats()
     snap("4d-stats")
+    w.go_packs()
+    snap("4e-packs")
     w.go_create()
     snap("5-create")
     for i, nm in enumerate(("6-set-general", "7-set-java", "8-set-minecraft", "9-set-downloads", "10-set-accounts", "11-set-services")):
@@ -2587,6 +2792,8 @@ def selftest():
             w.go_create()
             pump(qa, 2)
             w.go_stats()
+            pump(qa, 2)
+            w.go_packs()
             pump(qa, 2)
             w.go_library()
             w.p_lib.pick("Техно-мир")

@@ -44,6 +44,7 @@ class App:
         self.gamelog = {}
         self.cf_cache = {}
         self.updates = {}
+        self.incompat = {}
         self.versions = None
         self.popen = popen
         self.net_factory = net_factory or (lambda: P.Net(self.cfg.get("cf_key", "")))
@@ -140,13 +141,19 @@ class App:
         except Exception:
             meta = {}
         mods = []
-        for fn in self.I.mods(name):
-            mm = meta.get(fn, {})
-            size = os.path.getsize(os.path.join(self.I.mods_dir(name), fn))
-            mods.append({"file": fn, "title": mm.get("title") or fn[:-4], "src": mm.get("src", ""), "size": size})
+        md = self.I.mods_dir(name)
+        graph = X.mod_graph(md, self.I.mods(name))
+        allf = sorted(f for f in os.listdir(md) if f.lower().endswith((".jar", ".jar.disabled"))) if os.path.isdir(md) else []
+        for fn in allf:
+            off = fn.lower().endswith(".disabled")
+            base = fn[:-9] if off else fn
+            mm = meta.get(base, {})
+            g = graph.get(fn, {})
+            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "size": os.path.getsize(os.path.join(md, fn)),
+                         "enabled": not off, "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
         bdir = os.path.join(self.I.path(name), "backups")
         backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
-        return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name),
+        return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name), "incompat": self.incompat.get(name, []),
                 "log": self.gamelog.get(name, [])[-300:], "running": self.running(name),
                 "played": int(m.get("played", 0)), "crash": self.crash.get(name), "servers": self._safe_servers(name),
                 "shaders": X.list_packs(self.I.game_dir(name), "shader"), "resourcepacks": X.list_packs(self.I.game_dir(name), "resourcepack"),
@@ -273,7 +280,7 @@ class App:
         try:
             with open(p, encoding="utf-8") as f:
                 d = json.load(f)
-            d.pop(fn, None)
+            d.pop(fn[:-9] if fn.lower().endswith('.disabled') else fn, None)
             with open(p, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False, indent=1)
         except Exception:
@@ -292,7 +299,7 @@ class App:
 
         def fn():
             b = P.Builder(self.net_factory(), m["mc"], m["loader"], lambda s: None, base_opt=False)
-            out = []
+            out, bad = [], []
             have = set(self.I.mods(name))
             for fn_, mm in meta.items():
                 if fn_ not in have or mm.get("src") != "Modrinth" or not mm.get("pid"):
@@ -301,11 +308,14 @@ class App:
                     v = b.mr_version(mm["pid"])
                 except Exception:
                     continue
+                if not v:
+                    bad.append(fn_)
                 files = (v or {}).get("files") or []
                 f = next((x for x in files if x.get("primary")), files[0] if files else None)
                 if f and f["filename"] != fn_:
                     out.append({"file": fn_, "title": mm["title"], "pid": mm["pid"], "new": f["filename"]})
             self.updates[name] = out
+            self.incompat[name] = bad
             return out
         def said(o):
             if o:
@@ -335,6 +345,164 @@ class App:
             self.updates[name] = []
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+
+    # ---- выключатель модов, зависимости, смена версии
+    def toggle_mod(self, name, fn, enabled):
+        self.meta(name)
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        if os.path.basename(fn) != fn:
+            raise C.LauncherError("Странное имя файла.")
+        d = self.I.mods_dir(name)
+        if enabled and fn.lower().endswith(".jar.disabled"):
+            dst = fn[:-9]
+        elif not enabled and fn.lower().endswith(".jar"):
+            dst = fn + ".disabled"
+        else:
+            return {"ok": True}
+        if not os.path.isfile(os.path.join(d, fn)):
+            raise C.LauncherError("Такого мода нет.")
+        if os.path.exists(os.path.join(d, dst)):
+            raise C.LauncherError("Рядом уже лежит файл с таким именем.")
+        os.replace(os.path.join(d, fn), os.path.join(d, dst))
+        self.touch()
+        return {"ok": True, "file": dst}
+
+    def missing_deps(self, name):
+        self.meta(name)
+        g = X.mod_graph(self.I.mods_dir(name), self.I.mods(name))
+        out = []
+        for v in g.values():
+            for d in v["missing"]:
+                if d not in out:
+                    out.append(d)
+        return out
+
+    def install_missing(self, name):
+        m = self.meta(name)
+        todo = self.missing_deps(name)
+        if not todo:
+            raise C.LauncherError("Всё нужное уже стоит.")
+
+        def fn():
+            found, lost = 0, []
+            for dep in todo:
+                b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
+                try:
+                    ok = b.add_mr(dep, dep, "нужен другому моду")
+                except Exception:
+                    ok = False
+                if not ok or not b.mods:
+                    lost.append(dep)
+                    continue
+                b.install_to(self.I.game_dir(name))
+                if not b.bad:
+                    ZL.record_meta(self.I, name, b.mods)
+                    found += 1
+            if lost:
+                self.log("Не нашёл на Modrinth: %s. Поищи вручную." % ", ".join(lost), "err")
+            return found
+        return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
+
+    def disable_incompatible(self, name):
+        self.meta(name)
+        n = 0
+        for fn in list(self.incompat.get(name, [])):
+            if os.path.isfile(os.path.join(self.I.mods_dir(name), fn)):
+                self.toggle_mod(name, fn, False)
+                n += 1
+        self.incompat[name] = []
+        self.log("Выключено неподходящих модов: %d" % n, "ok")
+        return {"ok": True, "n": n}
+
+    def change_version(self, name, mc, loader):
+        m = self.meta(name)
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        mc, loader = str(mc or "").strip(), str(loader or "").strip()
+        if loader not in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
+            raise C.LauncherError("Неизвестный загрузчик.")
+        if not mc or not all(ch.isalnum() or ch in ".-_" for ch in mc):
+            raise C.LauncherError("Версия игры написана странно.")
+        if (mc, loader) == (m["mc"], m["loader"]):
+            raise C.LauncherError("Версия и загрузчик те же, менять нечего.")
+        md = self.I.mods_dir(name)
+        if os.path.isdir(md) and self.I.mods(name):
+            keep = os.path.join(self.I.path(name), "mods-backup-%s-%s" % (m["mc"], m["loader"]))
+            n = 2
+            while os.path.exists(keep):
+                keep = os.path.join(self.I.path(name), "mods-backup-%s-%s-%d" % (m["mc"], m["loader"], n))
+                n += 1
+            shutil.copytree(md, keep)
+        self.I.update(name, mc=mc, loader=loader)
+        self.updates.pop(name, None)
+        self.incompat.pop(name, None)
+        self.log("Сборка «%s»: теперь %s, %s. Старые моды сохранены в папке mods-backup-…" % (name, mc, loader), "ok")
+        self.touch()
+        if loader != "vanilla" and self.I.mods(name):
+            self.check_updates(name)
+        return {"ok": True}
+
+    # ---- каталог сборок
+    def modpack_search(self, q):
+        text, off = q.get("q", "").strip(), int(q.get("offset", 0))
+        if q.get("source") == "CurseForge":
+            net = self.net_factory()
+            if not net.cf_key:
+                raise C.LauncherError("Для CurseForge нужен ключ. Впиши его в настройках (раздел «Сервисы»).")
+            r = net.cf("/mods/search", gameId=P.CF_GAME, classId=4471, searchFilter=text, sortField=2, sortOrder="desc", pageSize=30, index=off)
+            items = [{"id": str(x["id"]), "title": x.get("name", "?"), "downloads": x.get("downloadCount", 0), "desc": x.get("summary", ""),
+                      "icon": (x.get("logo") or {}).get("thumbnailUrl", "")} for x in r.get("data", [])]
+            total = (r.get("pagination") or {}).get("totalCount", len(items))
+            return {"items": items, "total": total}
+        facets = json.dumps([["project_type:modpack"]])
+        qs = urllib.parse.urlencode({"query": text, "facets": facets, "limit": 30, "offset": off, "index": "relevance" if text else "downloads"})
+        r = self.net_factory().json(P.MR + "/search?" + qs)
+        return {"items": [{"id": h["project_id"], "title": h["title"], "desc": h.get("description", ""), "downloads": h.get("downloads", 0),
+                           "icon": h.get("icon_url") or ""} for h in r.get("hits", [])], "total": r.get("total_hits", 0)}
+
+    def modpack_install(self, a):
+        src, pid, title = a.get("source", "Modrinth"), str(a.get("id", "")), a.get("title", "") or "сборка"
+        if not pid or not all(ch.isalnum() or ch in "-_" for ch in pid):
+            raise C.LauncherError("Не понял, какую сборку ставить.")
+
+        def fn():
+            net = self.net_factory()
+            if src == "CurseForge":
+                r = net.cf("/mods/%s/files" % pid, pageSize=10)
+                f = next((x for x in r.get("data", []) if x.get("downloadUrl")), None)
+                if not f:
+                    raise C.LauncherError("Автор «%s» запретил скачивание программами. Скачай .zip на сайте CurseForge и перетащи его в окно." % title)
+                data, ext = net.bytes(f["downloadUrl"]), ".zip"
+                chk = {"filename": "x.zip", "size": f.get("fileLength")}
+            else:
+                vs = net.json("%s/project/%s/version" % (P.MR, pid))
+                rel = [v for v in vs if v.get("version_type") == "release"] + [v for v in vs if v.get("version_type") != "release"]
+                f = None
+                for v in rel:
+                    f = next((x for x in (v.get("files") or []) if x.get("filename", "").lower().endswith(".mrpack")), None)
+                    if f:
+                        break
+                if not f:
+                    raise C.LauncherError("У «%s» нет файла сборки (.mrpack)." % title)
+                data, ext = net.bytes(f["url"]), ".mrpack"
+                h = f.get("hashes", {})
+                chk = {"filename": "x.zip", "sha1": h.get("sha1"), "sha512": h.get("sha512"), "size": f.get("size")}
+            ok, why = P.check_bytes(data, chk)
+            if not ok:
+                raise C.LauncherError("«%s» скачалась с ошибкой: %s" % (title, why))
+            import tempfile
+            fd, tmp = tempfile.mkstemp(suffix=ext)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                return K.import_pack(tmp, self.I, net, self.log)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+        return self.job("Скачиваю сборку", fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
@@ -616,6 +784,8 @@ def route_get(app, path, q):
         return {"versions": app.release_versions()}
     if path == "/api/instance":
         return app.instance(q.get("name", ""))
+    if path == "/api/modpack/search":
+        return app.modpack_search(q)
     if path == "/api/stats":
         return app.stats()
     if path == "/api/search":
@@ -638,6 +808,10 @@ def route_post(app, path, a):
         "/api/backup": lambda: app.backup(a["name"]),
         "/api/duplicate": lambda: app.duplicate(a["name"], a.get("new_name")),
         "/api/shortcut": lambda: app.shortcut(a["name"]),
+        "/api/mod/toggle": lambda: app.toggle_mod(a["name"], a["file"], bool(a.get("enabled"))),
+        "/api/mod/missing": lambda: app.install_missing(a["name"]),
+        "/api/version": lambda: app.change_version(a["name"], a.get("mc"), a.get("loader")),
+        "/api/modpack/install": lambda: app.modpack_install(a),
         "/api/folder": lambda: app.open_folder(a["name"], a.get("sub", "")) or {"ok": True},
         "/api/mem": lambda: app.rename_mem(a) or {"ok": True},
         "/api/delete": lambda: app.delete(a["name"]) or {"ok": True},

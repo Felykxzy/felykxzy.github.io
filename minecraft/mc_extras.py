@@ -477,3 +477,102 @@ def make_shortcut(name, cmd):
     except OSError:
         pass
     return path
+
+
+# ============================================================ чтение модов: кто кому нужен
+SYSTEM_IDS = {"minecraft", "java", "fabricloader", "fabric", "quilt_loader", "quilt_base", "forge", "neoforge", "fml", "javafml", "lowcodefml",
+              "mclanguage", "fabric-loader", "quilt-loader"}
+_MOD_CACHE = {}
+
+
+def _toml_blocks(text):
+    """Грубый разбор mods.toml: список (заголовок, {ключ: значение}). Нам нужны только modId и признак «обязателен»."""
+    blocks, cur = [], None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line.startswith("[["):
+            cur = (line.strip("[] ").strip(), {})
+            blocks.append(cur)
+        elif line.startswith("["):
+            cur = None
+        elif cur is not None and "=" in line:
+            k, v = line.split("=", 1)
+            cur[1][k.strip()] = v.strip().strip('"').strip("'")
+    return blocks
+
+
+def read_mod(path):
+    """Что за мод внутри jar: {'id', 'name', 'deps': [id...], 'provides': [id...]} или None, если не распознали."""
+    import zipfile
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime, st.st_size)
+        if key in _MOD_CACHE:
+            return _MOD_CACHE[key]
+        info = None
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+            if "fabric.mod.json" in names:
+                j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
+                deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
+                prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
+                info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
+            elif "quilt.mod.json" in names:
+                q = json.loads(z.read("quilt.mod.json").decode("utf-8-sig")).get("quilt_loader", {})
+                deps = []
+                for d in q.get("depends") or []:
+                    if isinstance(d, str):
+                        deps.append(d)
+                    elif isinstance(d, dict) and not d.get("optional"):
+                        deps.append(d.get("id", ""))
+                prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
+                info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
+                        "deps": [d for d in deps if d and d not in SYSTEM_IDS], "provides": [x for x in prov if x]}
+            else:
+                for fn in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+                    if fn in names:
+                        bl = _toml_blocks(z.read(fn).decode("utf-8-sig", "replace"))
+                        mods = [b[1] for b in bl if b[0] == "mods" and b[1].get("modId")]
+                        deps = []
+                        for h, kv in bl:
+                            if h.startswith("dependencies") and kv.get("modId"):
+                                req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
+                                if req and kv["modId"] not in SYSTEM_IDS:
+                                    deps.append(kv["modId"])
+                        if mods:
+                            info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,
+                                    "provides": [m["modId"] for m in mods[1:]]}
+                        break
+        _MOD_CACHE[key] = info
+        return info
+    except Exception:
+        return None
+
+
+def mod_graph(mods_dir, files):
+    """Для включённых модов: чего не хватает и кому этот мод нужен. files: имена .jar в папке mods."""
+    infos = {fn: read_mod(os.path.join(mods_dir, fn)) for fn in files}
+    have = set()
+    for i in infos.values():
+        if i:
+            have.add(i["id"])
+            have.update(i["provides"])
+    has_fabric_api = "fabric-api" in have or "quilted_fabric_api" in have
+
+    def satisfied(d):
+        return d in have or (d.startswith("fabric-") and has_fabric_api) or (d == "fabric-api" and "quilted_fabric_api" in have)
+    out = {}
+    for fn, i in infos.items():
+        out[fn] = {"id": (i or {}).get("id", ""), "missing": [d for d in (i or {}).get("deps", []) if not satisfied(d)], "needed_by": []}
+    owner = {}
+    for fn, i in infos.items():
+        if i:
+            owner[i["id"]] = fn
+            for p in i["provides"]:
+                owner.setdefault(p, fn)
+    for fn, i in infos.items():
+        for d in (i or {}).get("deps", []):
+            o = owner.get(d)
+            if o and o != fn:
+                out[o]["needed_by"].append((infos[fn] or {}).get("name") or fn)
+    return out
