@@ -501,50 +501,95 @@ def _toml_blocks(text):
     return blocks
 
 
+def read_mod_archive(z, depth=0, budget=None):
+    """Read loader metadata, including declared bundled JARs (Fabric/Quilt)."""
+    import io
+    import zipfile
+    if budget is None:
+        budget = [128 * 1024 * 1024, 256]
+    info = None
+    names = set(z.namelist())
+    if "fabric.mod.json" in names:
+        j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
+        deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
+        prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
+        info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
+    elif "quilt.mod.json" in names:
+        q = json.loads(z.read("quilt.mod.json").decode("utf-8-sig")).get("quilt_loader", {})
+        deps = []
+        for d in q.get("depends") or []:
+            if isinstance(d, str):
+                deps.append(d)
+            elif isinstance(d, dict) and not d.get("optional"):
+                deps.append(d.get("id", ""))
+        prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
+        info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
+                "deps": [d for d in deps if d and d not in SYSTEM_IDS], "provides": [x for x in prov if x]}
+    else:
+        for fn in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+            if fn in names:
+                bl = _toml_blocks(z.read(fn).decode("utf-8-sig", "replace"))
+                mods = [b[1] for b in bl if b[0] == "mods" and b[1].get("modId")]
+                deps = []
+                for h, kv in bl:
+                    if h.startswith("dependencies") and kv.get("modId"):
+                        req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
+                        if req and kv["modId"] not in SYSTEM_IDS:
+                            deps.append(kv["modId"])
+                if mods:
+                    info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,
+                            "provides": [m["modId"] for m in mods[1:]]}
+                break
+
+    if depth >= 8:
+        return info
+    nested = []
+    for manifest in ("fabric.mod.json", "quilt.mod.json"):
+        if manifest not in names:
+            continue
+        data = json.loads(z.read(manifest).decode("utf-8-sig"))
+        entries = data.get("jars", []) if manifest == "fabric.mod.json" else data.get("quilt_loader", {}).get("jars", [])
+        for entry in entries:
+            path = entry if isinstance(entry, str) else entry.get("file", "") if isinstance(entry, dict) else ""
+            if path and path in names and path not in nested:
+                nested.append(path)
+    if "META-INF/jarjar/metadata.json" in names:
+        data = json.loads(z.read("META-INF/jarjar/metadata.json"))
+        for entry in data.get("jars", []):
+            path = entry.get("path", "")
+            if path in names and path not in nested:
+                nested.append(path)
+    for path in nested:
+        try:
+            size = z.getinfo(path).file_size
+            if size > budget[0] or budget[1] <= 0:
+                continue
+            budget[0] -= size
+            budget[1] -= 1
+            with zipfile.ZipFile(io.BytesIO(z.read(path))) as child:
+                sub = read_mod_archive(child, depth + 1, budget)
+            if not sub:
+                continue
+            if info is None:
+                info = sub
+            else:
+                info["provides"] = list(dict.fromkeys(info["provides"] + [sub["id"]] + sub["provides"]))
+                info["deps"] = list(dict.fromkeys(info["deps"] + sub["deps"]))
+        except (ValueError, OSError, KeyError, zipfile.BadZipFile):
+            continue
+    return info
+
+
 def read_mod(path):
-    """Что за мод внутри jar: {'id', 'name', 'deps': [id...], 'provides': [id...]} или None, если не распознали."""
+    """Read and cache metadata for a mod and its bundled dependencies."""
     import zipfile
     try:
         st = os.stat(path)
-        key = (path, st.st_mtime, st.st_size)
-        if key in _MOD_CACHE:
-            return _MOD_CACHE[key]
-        info = None
-        with zipfile.ZipFile(path) as z:
-            names = set(z.namelist())
-            if "fabric.mod.json" in names:
-                j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
-                deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
-                prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
-                info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
-            elif "quilt.mod.json" in names:
-                q = json.loads(z.read("quilt.mod.json").decode("utf-8-sig")).get("quilt_loader", {})
-                deps = []
-                for d in q.get("depends") or []:
-                    if isinstance(d, str):
-                        deps.append(d)
-                    elif isinstance(d, dict) and not d.get("optional"):
-                        deps.append(d.get("id", ""))
-                prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
-                info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
-                        "deps": [d for d in deps if d and d not in SYSTEM_IDS], "provides": [x for x in prov if x]}
-            else:
-                for fn in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
-                    if fn in names:
-                        bl = _toml_blocks(z.read(fn).decode("utf-8-sig", "replace"))
-                        mods = [b[1] for b in bl if b[0] == "mods" and b[1].get("modId")]
-                        deps = []
-                        for h, kv in bl:
-                            if h.startswith("dependencies") and kv.get("modId"):
-                                req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
-                                if req and kv["modId"] not in SYSTEM_IDS:
-                                    deps.append(kv["modId"])
-                        if mods:
-                            info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,
-                                    "provides": [m["modId"] for m in mods[1:]]}
-                        break
-        _MOD_CACHE[key] = info
-        return info
+        key = (path, st.st_mtime_ns, st.st_size)
+        if key not in _MOD_CACHE:
+            with zipfile.ZipFile(path) as z:
+                _MOD_CACHE[key] = read_mod_archive(z)
+        return _MOD_CACHE[key]
     except Exception:
         return None
 
