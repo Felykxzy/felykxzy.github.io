@@ -38,7 +38,7 @@ jobs:
           cat qt-self.txt
       - name: Сборка приложения
         run: |
-          echo "BUILD_ID = '${GITHUB_SHA}'" > minecraft/build_info.py
+          printf "BUILD_ID = '%s'\nBUILD_BRANCH = '%s'\nBUILD_DATE = '%s'\n" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +'%Y-%m-%d %H:%M:%S')" > minecraft/build_info.py
           python minecraft/make_icon.py launcher-installer/zeksi.ico
           python -m PyInstaller --noconfirm --onedir --windowed --icon launcher-installer/zeksi.ico --name Torchlight --paths minecraft --distpath dist --workpath build --specpath . minecraft/zeksi_qt.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
           du -sh dist/Torchlight
@@ -97,7 +97,7 @@ jobs:
           cat qt-self.txt
       - name: Сборка приложения
         run: |
-          echo "BUILD_ID = '${GITHUB_SHA}'" > minecraft/build_info.py
+          printf "BUILD_ID = '%s'\nBUILD_BRANCH = '%s'\nBUILD_DATE = '%s'\n" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +'%Y-%m-%d %H:%M:%S')" > minecraft/build_info.py
           python -m PyInstaller --noconfirm --onedir --windowed --name Torchlight --paths minecraft --distpath dist --workpath build --specpath . minecraft/zeksi_qt.py > pyi.log 2>&1 || { echo "::error title=pyinstaller::$(tail -c 1500 pyi.log | tr '\n' '|')"; exit 1; }
           ls dist
       - name: Проверка собранного приложения
