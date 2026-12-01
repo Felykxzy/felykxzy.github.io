@@ -1884,6 +1884,11 @@ class Scene(QWidget):
         g.setColorAt(.80, QColor(14, 9, 32, 232))
         g.setColorAt(1, QColor(14, 9, 32, 245))
         p.fillRect(self.rect(), QBrush(g))
+        g2 = QLinearGradient(0, 0, self.width(), 0)
+        g2.setColorAt(0, QColor(14, 9, 32, 190))
+        g2.setColorAt(.55, QColor(14, 9, 32, 70))
+        g2.setColorAt(1, QColor(14, 9, 32, 0))
+        p.fillRect(self.rect(), QBrush(g2))
         p.end()
 
 
