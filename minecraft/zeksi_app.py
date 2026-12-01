@@ -120,7 +120,7 @@ class App:
                 "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
                 "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "layout": c.get("layout", "showcase"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
                 "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
-                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True))},
+                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True)), "discord_presence": bool(c.get("discord_presence", False))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
                 "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
 
@@ -377,6 +377,41 @@ class App:
                 if d not in out:
                     out.append(d)
         return out
+
+    def import_missing_jar(self, name, path):
+        """Import a user-selected JAR only if it supplies a missing loader ID."""
+        self.meta(name)
+        if self.busy or self.running(name):
+            raise C.LauncherError("Сначала дождись окончания операции и закрой игру.")
+        if not path.lower().endswith(".jar") or not os.path.isfile(path):
+            raise C.LauncherError("Выбери файл .jar.")
+        info = X.read_mod(path)
+        missing = set(self.missing_deps(name))
+        supplied = set([info["id"]] + info["provides"]) if info else set()
+        if not supplied.intersection(missing):
+            raise C.LauncherError("Этот файл не содержит ни одной недостающей зависимости.")
+        existing = set()
+        for fn in self.I.mods(name):
+            old = X.read_mod(os.path.join(self.I.mods_dir(name), fn))
+            if old:
+                existing.update([old["id"]] + old["provides"])
+        if info["id"] in existing:
+            raise C.LauncherError("Мод с таким ID уже установлен.")
+        dest = os.path.join(self.I.mods_dir(name), os.path.basename(path))
+        if os.path.exists(dest):
+            raise C.LauncherError("Файл с таким именем уже существует.")
+        try:
+            with zipfile.ZipFile(path) as jar:
+                if jar.testzip() is not None:
+                    raise C.LauncherError("JAR повреждён.")
+            with open(path, "rb") as src, open(dest, "xb") as out:
+                shutil.copyfileobj(src, out)
+        except Exception:
+            if os.path.isfile(dest):
+                os.remove(dest)
+            raise
+        self.touch()
+        return {"ok": True, "resolved": sorted(supplied.intersection(missing))}
 
     def install_missing(self, name):
         m = self.meta(name)
@@ -841,7 +876,7 @@ class App:
         for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
             if a.get(k):
                 self.cfg[k] = max(lo, min(hi, int(a[k])))
-        for k in ("fullscreen", "hide_on_play", "show_console", "update_check"):
+        for k in ("fullscreen", "hide_on_play", "show_console", "update_check", "discord_presence"):
             if k in a:
                 self.cfg[k] = bool(a[k])
         P.save_cfg(self.cfg)
