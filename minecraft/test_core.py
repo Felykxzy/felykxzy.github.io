@@ -201,7 +201,7 @@ MODB = zipb({"fabric.mod.json": "{}"})
 class FakeNet(P.Net):
     def json(self, url, headers=None):
         p = url
-        F = lambda n, b=MODB: [{"primary": True, "filename": n + ".jar", "url": "http://m/" + n, "hashes": {"sha1": sha(b)}, "size": len(b)}]
+        F = lambda n, b=MODB: [{"primary": True, "filename": n + ".jar", "url": "https://m/" + n, "hashes": {"sha1": sha(b)}, "size": len(b)}]
         if "/search" in p:
             return {"hits": [{"project_id": "P1", "title": "Sodium", "downloads": 5, "description": "d"}], "total_hits": 1}
         if "/project/P1/version" in p: return [{"version_type": "release", "files": F("sodium"), "dependencies": []}]
