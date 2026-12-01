@@ -2636,6 +2636,32 @@ class MainWindow(QMainWindow):
             self.toast(T("need_account"), "err")
             self.open_settings(4)
             return
+        issues = self.guard(lambda: self.app.preflight(name))
+        if issues is None:
+            return
+        if issues:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Minecraft — " + T("missing_window"))
+            dialog.resize(850, 480)
+            layout = QVBoxLayout(dialog)
+            table = QTableWidget(len(issues), 4)
+            table.setHorizontalHeaderLabels(["Mod", "Dependency / conflict", "Required / rule", "Installed"])
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            for row, issue in enumerate(issues):
+                for col, value in enumerate((issue["mod"], issue["kind"] + ": " + issue["target"], issue["required"], issue.get("actual", "—"))):
+                    table.setItem(row, col, QTableWidgetItem(value))
+            layout.addWidget(table)
+            buttons = QHBoxLayout()
+            def manage():
+                dialog.reject()
+                self.open_instance(name)
+            buttons.addWidget(btn(T("missing_window"), "primary", manage))
+            buttons.addWidget(btn(T("cancel"), "", dialog.reject))
+            buttons.addWidget(btn("Launch anyway", "", dialog.accept))
+            layout.addLayout(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
         if self.guard(lambda: self.app.play(name, join)) is not None:
             self.toast(T("preparing", name), "")
 
