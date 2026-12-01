@@ -1,0 +1,1 @@
+снимки: 1-library, 2-mods, 3-catalog, 4-instance-settings, 4b-servers, 4c-shaders, 4d-stats, 4e-packs, 5-create, 6-set-general, 7-set-java, 8-set-minecraft, 9-set-downloads, 10-set-accounts, 11-set-services, 2b-mods-showcase-layout, 13-classic-library
