@@ -151,3 +151,23 @@ with tempfile.TemporaryDirectory() as td:
     app2.modpack_install({"source": "CurseForge", "id": "77", "title": "Сборка CF"}); wait_idle(app2)
     assert "запретил" in app2.events(0)["lines"][-1]["text"], app2.events(0)["lines"][-2:]
 print("выключатель модов, зависимости, смена версии и каталог сборок проверены")
+
+# Missing loader ID differs from the Modrinth slug; resolve via installed parent hash.
+with tempfile.TemporaryDirectory() as td:
+    parent = fabric("parent", ["internal_lib"])
+    library = fabric("internal_lib")
+    digest = hashlib.sha1(parent).hexdigest()
+    routes = {"/version_file/" + digest: {"dependencies": [{"dependency_type": "required", "project_id": "different-slug"}]},
+              "/project/different-slug/version": [ver("library.jar", library)],
+              "/project/different-slug": {"title": "A Different Library"}}
+    net = Net(routes, {"https://x/library.jar": library})
+    app = Z.App(root=td, net_factory=lambda: net)
+    n = app.I.create("Hash dependency", "1.21.1", "fabric")
+    with open(os.path.join(app.I.mods_dir(n), "parent.jar"), "wb") as f:
+        f.write(parent)
+    assert app.missing_deps(n) == ["internal_lib"]
+    app.install_missing(n)
+    wait_idle(app)
+    assert not app.missing_deps(n), app.missing_deps(n)
+    assert "library.jar" in app.I.mods(n)
+print("missing dependency: Modrinth parent hash lookup verified")
