@@ -180,6 +180,12 @@ class App:
             return n
         return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» готова. Нажми «Играть»: игра скачается при первом запуске." % n)
 
+    def preflight(self, name):
+        m = self.meta(name)
+        if m["loader"] != "fabric":
+            return []
+        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name))
+
     def play(self, name, join=None):
         if self.running(name):
             raise C.LauncherError("Эта сборка уже запущена.")
