@@ -389,40 +389,104 @@ class App:
 
         def fn():
             found = 0
-            aliases = {"mix in extras": "MixinExtras", "mixinextras": "MixinExtras",
-                       "xaerolib": "XaeroLib", "lambdynlights_api": "LambDynamicLights",
-                       "yumi_mc_core": "Yumi Minecraft Libraries", "c2me-base": "C2ME"}
+            aliases = {"mixinextras": ["MixinExtras"], "xaerolib": ["XaeroLib", "Xaero's Library"],
+                       "lambdynlights_api": ["LambDynamicLights"], "yumi_mc_core": ["Yumi Minecraft Libraries"],
+                       "c2me-base": ["C2ME"], "graphlib": ["Graph Lib", "GraphLib"],
+                       "commonnetworking": ["Common Network", "Common Networking"],
+                       "multiloaderdataextensions": ["Multiloader Data Extensions"],
+                       "spruceui": ["SpruceUI"], "iteminteractions": ["Item Interactions"]}
+            import io
+            net = self.net_factory()
+            why = "нужен другому моду"
+
+            def verified(builder, dep):
+                if not builder.mods or builder.manual:
+                    return False
+                supplied = set()
+                for mod in builder.mods:
+                    data, err = builder._fetch(mod)
+                    if data is None:
+                        return False
+                    with zipfile.ZipFile(io.BytesIO(data)) as jar:
+                        info = X.read_mod_archive(jar)
+                    if info:
+                        supplied.update([info["id"]] + info["provides"])
+                return dep in supplied
+
+            def candidates(dep):
+                queries = list(dict.fromkeys([dep, dep.replace("_", "-"), dep.replace("_", " ").replace("-", " ")] + aliases.get(dep, [])))
+                seen = set()
+                for query in queries:
+                    b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                    try:
+                        if b.add_mr(query, query, why):
+                            yield b
+                    except Exception as e:
+                        self.log("  Modrinth: %s" % e)
+                    try:
+                        for h in b.mr_search_full(query, limit=20, libs=True).get("hits", []):
+                            pid = h["project_id"]
+                            if pid in seen:
+                                continue
+                            seen.add(pid)
+                            candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                            if candidate.add_mr(pid, h["title"], why):
+                                yield candidate
+                    except Exception as e:
+                        self.log("  Modrinth: %s" % e)
+                if not net.cf_key:
+                    self.log("  CurseForge: нужен API-ключ в настройках")
+                    return
+                seen = set()
+                for query in queries:
+                    b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                    try:
+                        for hit in b.cf_search(query, 20):
+                            pid = hit["id"]
+                            if pid in seen:
+                                continue
+                            seen.add(pid)
+                            candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                            if candidate.add_cf(hit, why):
+                                yield candidate
+                    except Exception as e:
+                        self.log("  CurseForge: %s" % e)
+
             for dep in todo:
                 if dep not in self.missing_deps(name):
                     continue
-                b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
-                try:
-                    ok = b.add_mr(dep, dep, "нужен другому моду")
-                    if not ok:
-                        ok = b.resolve_mr_name(aliases.get(dep, dep.replace("_", "-")), "нужен другому моду")
-                    if not ok or not b.mods:
-                        continue
-                    # Verify the actual Minecraft mod ID before installing a search result.
-                    import io
-                    supplied = set()
-                    for mod in b.mods:
-                        data, err = b._fetch(mod)
-                        if data is None:
-                            raise RuntimeError(err)
-                        with zipfile.ZipFile(io.BytesIO(data)) as jar:
-                            info = X.read_mod_archive(jar)
-                        if info:
-                            supplied.update([info["id"]] + info["provides"])
-                    if dep not in supplied:
-                        self.log("  ! %s: найденный проект не содержит нужный ID" % dep)
-                        continue
-                    b.install_to(self.I.game_dir(name))
-                    if not b.bad:
-                        ZL.record_meta(self.I, name, b.mods)
-                        if dep not in self.missing_deps(name):
-                            found += 1
-                except Exception as e:
-                    self.log("  ! %s: %s" % (dep, e))
+                self.log("Ищу зависимость %s (Modrinth / CurseForge)" % dep)
+                for b in candidates(dep):
+                    try:
+                        if not verified(b, dep):
+                            continue
+                        # Do not install a second version of a mod already present.
+                        existing = {}
+                        for fn_ in self.I.mods(name):
+                            info = X.read_mod(os.path.join(self.I.mods_dir(name), fn_))
+                            if info and info["id"]:
+                                existing[info["id"]] = fn_
+                        conflict = False
+                        for mod in b.mods:
+                            data, err = b._fetch(mod)
+                            if data is None:
+                                conflict = True
+                                break
+                            with zipfile.ZipFile(io.BytesIO(data)) as jar:
+                                info = X.read_mod_archive(jar)
+                            if info and info["id"] in existing and existing[info["id"]] != mod["filename"]:
+                                conflict = True
+                                break
+                        if conflict:
+                            continue
+                        b.install_to(self.I.game_dir(name))
+                        if not b.bad:
+                            ZL.record_meta(self.I, name, b.mods)
+                            if dep not in self.missing_deps(name):
+                                found += 1
+                                break
+                    except Exception as e:
+                        self.log("  ! %s: %s" % (dep, e))
             lost = self.missing_deps(name)
             if lost:
                 self.log("Не удалось подтвердить или установить зависимости: %s. Проверь версию игры и загрузчик." % ", ".join(lost), "err")
