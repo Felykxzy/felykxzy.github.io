@@ -396,8 +396,49 @@ class App:
                        "multiloaderdataextensions": ["Multiloader Data Extensions"],
                        "spruceui": ["SpruceUI"], "iteminteractions": ["Item Interactions"]}
             import io
+            import hashlib
             net = self.net_factory()
             why = "нужен другому моду"
+            aliases.update({"tapestry": ["Tapestry"], "nativelibrary": ["Native Library", "NativeLibrary"],
+                            "lambdynlights_api": ["LambDynamicLights", "LambDynamicLights API"],
+                            "c2me-base": ["C2ME", "Concurrent Chunk Management Engine"],
+                            "yumi_mc_core": ["Yumi Minecraft Libraries", "Yumi"]})
+            # The parent version's Modrinth metadata is more reliable than guessing
+            # project slugs from loader IDs, particularly for bundled libraries.
+            parent_cache = {}
+
+            def parent_candidates(dep):
+                graph = X.mod_graph(self.I.mods_dir(name), self.I.mods(name))
+                for fn_, info in graph.items():
+                    if dep not in info["missing"]:
+                        continue
+                    if fn_ not in parent_cache:
+                        try:
+                            h = hashlib.sha1()
+                            with open(os.path.join(self.I.mods_dir(name), fn_), "rb") as stream:
+                                for chunk in iter(lambda: stream.read(262144), b""):
+                                    h.update(chunk)
+                            parent_cache[fn_] = net.json(P.MR + "/version_file/" + h.hexdigest() + "?algorithm=sha1")
+                        except Exception:
+                            parent_cache[fn_] = {}
+                    parent = parent_cache[fn_]
+                    if not isinstance(parent, dict):
+                        continue
+                    for d in parent.get("dependencies") or []:
+                        if d.get("dependency_type") != "required":
+                            continue
+                        pid, vid = d.get("project_id"), d.get("version_id")
+                        if not pid and not vid:
+                            continue
+                        b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                        try:
+                            if not pid:
+                                pid = net.json(P.MR + "/version/" + urllib.parse.quote(vid, safe="")).get("project_id")
+                            project = net.json(P.MR + "/project/" + urllib.parse.quote(pid, safe=""))
+                            if b.add_mr(pid, project.get("title", pid), why, version_id=vid):
+                                yield b
+                        except Exception as e:
+                            self.log("  Modrinth metadata: %s" % e)
 
             def verified(builder, dep):
                 if not builder.mods or builder.manual:
@@ -414,7 +455,8 @@ class App:
                 return dep in supplied
 
             def candidates(dep):
-                queries = list(dict.fromkeys([dep, dep.replace("_", "-"), dep.replace("_", " ").replace("-", " ")] + aliases.get(dep, [])))
+                yield from parent_candidates(dep)
+                queries = list(dict.fromkeys([dep] + aliases.get(dep, []) + [dep.replace("_", "-"), dep.replace("_", " ").replace("-", " ")]))
                 seen = set()
                 for query in queries:
                     b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
@@ -424,7 +466,7 @@ class App:
                     except Exception as e:
                         self.log("  Modrinth: %s" % e)
                     try:
-                        for h in b.mr_search_full(query, limit=20, libs=True).get("hits", []):
+                        for h in b.mr_search_full(query, limit=50, libs=True).get("hits", []):
                             pid = h["project_id"]
                             if pid in seen:
                                 continue
@@ -441,7 +483,7 @@ class App:
                 for query in queries:
                     b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
                     try:
-                        for hit in b.cf_search(query, 20):
+                        for hit in b.cf_search(query, 50):
                             pid = hit["id"]
                             if pid in seen:
                                 continue
@@ -452,7 +494,12 @@ class App:
                     except Exception as e:
                         self.log("  CurseForge: %s" % e)
 
-            for dep in todo:
+            attempted = set()
+            pending = list(todo)
+            for dep in pending:
+                if dep in attempted:
+                    continue
+                attempted.add(dep)
                 if dep not in self.missing_deps(name):
                     continue
                 self.log("Ищу зависимость %s (Modrinth / CurseForge)" % dep)
@@ -484,6 +531,7 @@ class App:
                             ZL.record_meta(self.I, name, b.mods)
                             if dep not in self.missing_deps(name):
                                 found += 1
+                                pending.extend(d for d in self.missing_deps(name) if d not in attempted and d not in pending)
                                 break
                     except Exception as e:
                         self.log("  ! %s: %s" % (dep, e))
