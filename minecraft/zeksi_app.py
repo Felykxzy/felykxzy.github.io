@@ -117,7 +117,7 @@ class App:
         c = self.cfg
         return {"instances": insts, "accounts": accs, "settings": {"mem": c.get("mem", 4096), "has_cf": bool(c.get("cf_key")), "has_ai": bool(c.get("ai_key")),
                 "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
-                "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
+                "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "layout": c.get("layout", "showcase"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
                 "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
                 "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
@@ -531,6 +531,8 @@ class App:
         for k in ("lang", "theme", "java_path", "jvm_args"):
             if k in a:
                 self.cfg[k] = str(a[k]).strip()
+        if a.get("layout") in ("showcase", "classic"):
+            self.cfg["layout"] = a["layout"]
         for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
             if a.get(k):
                 self.cfg[k] = max(lo, min(hi, int(a[k])))

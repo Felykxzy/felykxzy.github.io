@@ -62,6 +62,10 @@ QPushButton[kind="danger"]:hover { border-color: @danger; color: @danger; }
 QPushButton[kind="nav"], QPushButton[kind="quick"] { text-align: left; background: transparent; border: none; padding: 9px 12px; color: @muted; border-radius: 9px; }
 QPushButton[kind="nav"]:hover, QPushButton[kind="quick"]:hover { background: @raised; color: @ink; }
 QPushButton[kind="nav"][active="true"], QPushButton[kind="quick"][active="true"] { background: @raised; color: @accent; font-weight: 700; }
+QPushButton[kind="pill"] { background: transparent; border: none; border-radius: 19px; padding: 8px 18px; color: @muted; font-weight: 600; }
+QPushButton[kind="pill"]:hover { background: @raised; color: @ink; }
+QPushButton[kind="pill"][active="true"] { background: @raised; color: @accent; }
+#topbar { background: @side; border-bottom: 1px solid @line; }
 QPushButton[kind="flat"] { background: transparent; border: none; color: @muted; padding: 6px 10px; }
 QPushButton[kind="flat"]:hover { color: @accent; }
 QPushButton[kind="small"] { padding: 5px 11px; border-radius: 8px; }
@@ -1444,6 +1448,10 @@ class SettingsDialog(QDialog):
         for k in ("dark", "light", "system"):
             self.theme.addItem(T("theme_" + k), k)
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.s.get("theme", "dark"))))
+        self.layout_c = QComboBox()
+        for k in ("showcase", "classic"):
+            self.layout_c.addItem(T("layout_" + k), k)
+        self.layout_c.setCurrentIndex(max(0, self.layout_c.findData(self.s.get("layout", "showcase"))))
         self.hide_play = QCheckBox(T("hide_on_play"))
         self.hide_play.setChecked(bool(self.s.get("hide_on_play")))
         self.upd_check = QCheckBox(T("update_check"))
@@ -1456,6 +1464,7 @@ class SettingsDialog(QDialog):
         row.addWidget(btn(T("open"), "small", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.win.app.root))))
         f.addRow(T("language"), self.lang)
         f.addRow(T("theme"), self.theme)
+        f.addRow(T("layout"), self.layout_c)
         f.addRow(T("data_folder"), row)
         f.addRow("", self.hide_play)
         f.addRow("", self.show_console)
@@ -1611,7 +1620,7 @@ class SettingsDialog(QDialog):
         return w
 
     def apply(self):
-        d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "hide_on_play": self.hide_play.isChecked(),
+        d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "layout": self.layout_c.currentData(), "hide_on_play": self.hide_play.isChecked(),
              "show_console": self.show_console.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
              "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
              "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
@@ -1620,10 +1629,10 @@ class SettingsDialog(QDialog):
             d["cf_key"] = self.cf.text().strip()
         if self.ai.text().strip():
             d["ai_key"] = self.ai.text().strip()
-        old = (self.s.get("lang", ""), self.s.get("theme", "dark"))
+        old = (self.s.get("lang", ""), self.s.get("theme", "dark"), self.s.get("layout", "showcase"))
         if self.win.guard(lambda: self.win.app.settings(d)) is not None:
             self.accept()
-            if (d["lang"], d["theme"]) != old:
+            if (d["lang"], d["theme"], d["layout"]) != old:
                 self.win.rebuild()
 
 
@@ -1833,6 +1842,236 @@ class StatsPage(QWidget):
             self.by_l.addLayout(row)
 
 
+# ============================================================== «Витрина»
+SHOW_QSS = """
+QLabel { color: #f6f1ff; background: transparent; }
+QLabel[role="muted"] { color: #e3daf5; }
+QLabel[role="kicker"] { color: #ffb27a; font-weight: 700; font-size: 14px; }
+QLabel[role="showtitle"] { color: #ffffff; font-size: 46px; font-weight: 800; }
+QLabel[role="strip"] { color: #efe8ff; font-weight: 700; font-size: 14px; }
+QLabel[role="h2"] { color: #ffffff; }
+QPushButton#bigplay { background: #ff7a3c; color: #1a0d05; border: none; border-radius: 27px; padding: 0 34px; min-height: 54px; font-size: 17px; font-weight: 800; }
+QPushButton#bigplay:hover { background: #ff9560; }
+QPushButton#bigplay:disabled { background: #6b5a78; color: #d9cff0; }
+QPushButton#bigstop { background: #ff6b6b; color: #2a0a0a; border: none; border-radius: 27px; padding: 0 34px; min-height: 54px; font-size: 17px; font-weight: 800; }
+QPushButton#ghost { background: rgba(14,9,32,150); color: #ffffff; border: none; border-radius: 22px; padding: 0 22px; min-height: 44px; font-weight: 700; }
+QPushButton#ghost:hover { background: rgba(14,9,32,210); }
+#showcard { background: rgba(14,9,32,185); border: 2px solid transparent; border-radius: 18px; }
+#showcard:hover { border-color: rgba(255,255,255,120); }
+#showcard[sel="true"] { border-color: #ff7a3c; }
+#newcard { background: transparent; border: 2px dashed rgba(255,255,255,150); border-radius: 18px; }
+#newcard:hover { background: rgba(14,9,32,120); }
+QScrollArea, #strip { background: transparent; border: none; }
+QScrollBar:horizontal { height: 8px; background: transparent; margin: 0; }
+QScrollBar::handle:horizontal { background: rgba(255,255,255,90); border-radius: 4px; min-width: 40px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+"""
+
+
+class Scene(QWidget):
+    """Фон «Витрины»: обложка выбранной сборки на всё окно и тёмная подложка под текстом."""
+    def __init__(self):
+        super().__init__()
+        self.name = "Torchlight"
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        paint_cover(p, self.width(), self.height(), self.name)
+        g = QLinearGradient(0, 0, 0, self.height())
+        g.setColorAt(0, QColor(14, 9, 32, 120))
+        g.setColorAt(.28, QColor(14, 9, 32, 0))
+        g.setColorAt(.40, QColor(14, 9, 32, 0))
+        g.setColorAt(.80, QColor(14, 9, 32, 232))
+        g.setColorAt(1, QColor(14, 9, 32, 245))
+        p.fillRect(self.rect(), QBrush(g))
+        p.end()
+
+
+class ShowCard(QFrame):
+    picked = Signal()
+    opened = Signal()
+
+    def __init__(self, m, selected):
+        super().__init__()
+        self.setObjectName("showcard")
+        self.setProperty("sel", "true" if selected else "false")
+        self.setFixedSize(232, 180)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(2, 2, 2, 2)
+        v.setSpacing(0)
+        v.addWidget(Cover(m["name"], 108, 15))
+        body = QWidget()
+        b = QVBoxLayout(body)
+        b.setContentsMargins(14, 10, 14, 10)
+        b.setSpacing(2)
+        nm = ElideLabel(("● " if m.get("running") else "") + m["name"], "h3")
+        b.addWidget(nm)
+        mods = T("mods_n", m.get("mods", 0)) if m["loader"] != "vanilla" else T("no_mods")
+        b.addWidget(ElideLabel("%s · %s" % (m["mc"], mods), "muted"))
+        v.addWidget(body)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.picked.emit()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.opened.emit()
+
+
+class NewCard(QFrame):
+    clicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("newcard")
+        self.setFixedSize(232, 180)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        v = QVBoxLayout(self)
+        l = lab("＋", "h1")
+        l.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t = lab(T("new_inst"), "strip")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addStretch(1)
+        v.addWidget(l)
+        v.addWidget(t)
+        v.addStretch(1)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+
+
+class ShowcasePage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.insts, self.sel = win, [], ""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scene = Scene()
+        self.scene.setStyleSheet(SHOW_QSS)
+        outer.addWidget(self.scene)
+        sl = QVBoxLayout(self.scene)
+        sl.setContentsMargins(48, 0, 48, 30)
+        sl.setSpacing(0)
+        sl.addStretch(1)
+        self.kicker = lab("", "kicker")
+        self.title = ElideLabel("", "showtitle")
+        self.title.setMinimumHeight(60)
+        self.meta = lab("", "muted")
+        self.when = lab("", "muted")
+        sl.addWidget(self.kicker)
+        sl.addSpacing(6)
+        sl.addWidget(self.title)
+        sl.addSpacing(4)
+        sl.addWidget(self.meta)
+        sl.addSpacing(16)
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        self.play_b = QPushButton()
+        self.play_b.setObjectName("bigplay")
+        self.play_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_b.clicked.connect(self.play)
+        self.open_b = QPushButton(T("show_open"))
+        self.open_b.setObjectName("ghost")
+        self.open_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_b.clicked.connect(self.open_sel)
+        row.addWidget(self.play_b)
+        row.addWidget(self.open_b)
+        row.addWidget(self.when, 1)
+        sl.addLayout(row)
+        sl.addSpacing(26)
+        sl.addWidget(lab(T("show_my"), "strip"))
+        sl.addSpacing(10)
+        self.strip_sc = QScrollArea()
+        self.strip_sc.setWidgetResizable(True)
+        self.strip_sc.setFrameShape(QFrame.Shape.NoFrame)
+        self.strip_sc.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip_sc.setFixedHeight(204)
+        self.strip_sc.viewport().setAutoFillBackground(False)
+        self.strip = QWidget()
+        self.strip.setObjectName("strip")
+        self.strip_l = QHBoxLayout(self.strip)
+        self.strip_l.setContentsMargins(0, 2, 0, 14)
+        self.strip_l.setSpacing(18)
+        self.strip_sc.setWidget(self.strip)
+        sl.addWidget(self.strip_sc)
+
+    def pick_default(self):
+        names = [m["name"] for m in self.insts]
+        if self.sel in names:
+            return
+        last = max(self.insts, key=lambda m: m.get("last", 0), default=None)
+        self.sel = (last or {}).get("name", "") if last and last.get("last", 0) else (names[0] if names else "")
+
+    def set_data(self, insts):
+        self.insts = insts
+        self.pick_default()
+        self.render()
+
+    def current(self):
+        return next((m for m in self.insts if m["name"] == self.sel), None)
+
+    def render(self):
+        m = self.current()
+        self.scene.name = m["name"] if m else "Torchlight"
+        self.scene.update()
+        if m:
+            latest = max(self.insts, key=lambda x: x.get("last", 0))
+            self.kicker.setText(T("show_continue") if latest["name"] == m["name"] and m.get("last", 0) else T("show_selected"))
+            self.title.set_full(m["name"])
+            mods = T("mods_n", m.get("mods", 0)) if m["loader"] != "vanilla" else T("no_mods")
+            self.meta.setText("%s · %s · %s" % (loader_name(m["loader"]), m["mc"], mods))
+            pl = int(m.get("played", 0))
+            self.when.setText((T("played", dur(pl)) + " · " + ago(m.get("last", 0))) if pl else T("never_played"))
+            running = bool(m.get("running"))
+            self.play_b.setObjectName("bigstop" if running else "bigplay")
+            self.play_b.setText(("■  " + T("stop")) if running else ("▶  " + T("play")))
+            self.play_b.style().unpolish(self.play_b)
+            self.play_b.style().polish(self.play_b)
+        else:
+            self.kicker.setText("")
+            self.title.set_full(T("empty_title"))
+            self.meta.setText(T("empty_text"))
+            self.when.setText("")
+            self.play_b.setObjectName("bigplay")
+            self.play_b.setText("＋  " + T("new_inst"))
+        self.open_b.setVisible(bool(m))
+        while self.strip_l.count():
+            it = self.strip_l.takeAt(0)
+            wd = it.widget()
+            if wd:
+                wd.setParent(None)
+                wd.deleteLater()
+        for x in self.insts:
+            c = ShowCard(x, x["name"] == self.sel)
+            c.picked.connect(lambda n=x["name"]: self.pick(n))
+            c.opened.connect(lambda n=x["name"]: self.win.open_instance(n))
+            self.strip_l.addWidget(c)
+        nc = NewCard()
+        nc.clicked.connect(self.win.go_create)
+        self.strip_l.addWidget(nc)
+        self.strip_l.addStretch(1)
+
+    def pick(self, name):
+        self.sel = name
+        self.render()
+
+    def play(self):
+        m = self.current()
+        if not m:
+            self.win.go_create()
+        elif m.get("running"):
+            self.win.guard(lambda: self.win.app.stop(m["name"]))
+        else:
+            self.win.play(m["name"])
+
+    def open_sel(self):
+        if self.sel:
+            self.win.open_instance(self.sel)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, app):
         super().__init__()
@@ -1904,11 +2143,14 @@ class MainWindow(QMainWindow):
         sv.addWidget(self.acc_b)
         sv.addWidget(btn("⚙   " + T("settings"), "nav", self.open_settings))
         main.addWidget(side)
+        self.showcase = self.app.cfg.get("layout", "showcase") == "showcase"
+        side.setVisible(not self.showcase)
         # страницы
         right = QVBoxLayout()
         right.setSpacing(0)
+        right.addWidget(self.build_topbar())
         self.pages = QStackedWidget()
-        self.p_lib = LibraryPage(self)
+        self.p_lib = ShowcasePage(self) if self.showcase else LibraryPage(self)
         self.p_inst = InstancePage(self)
         self.p_create = CreatePage(self)
         self.p_stats = StatsPage(self)
@@ -1952,9 +2194,39 @@ class MainWindow(QMainWindow):
         QApplication.instance().setStyleSheet(make_qss(resolve_theme(s.get("theme", "dark"), QApplication.instance())))
         self.build()
 
+    def build_topbar(self):
+        """Верхняя полоса для вида «Витрина» (в классическом виде её нет, там боковая панель)."""
+        top = QFrame()
+        top.setObjectName("topbar")
+        top.setFixedHeight(60)
+        h = QHBoxLayout(top)
+        h.setContentsMargins(24, 0, 16, 0)
+        h.setSpacing(4)
+        ic = QLabel()
+        ic.setPixmap(cube_pixmap(30))
+        h.addWidget(ic)
+        h.addWidget(lab("Torchlight", "h2"))
+        h.addSpacing(18)
+        self.nav2 = {}
+        for key, text, fn in (("library", T("library"), self.go_library), ("catalog", T("tab_catalog"), self.go_catalog),
+                              ("stats", T("stats"), self.go_stats), ("create", T("new_inst"), self.go_create)):
+            b = btn(text, "pill", fn)
+            self.nav2[key] = b
+            h.addWidget(b)
+        h.addStretch(1)
+        self.upd_b2 = btn("⬆  " + T("update_available"), "pill", self.do_update)
+        self.upd_b2.setStyleSheet("QPushButton{color:%s;font-weight:700;}" % PAL["dark"]["accent"])
+        self.upd_b2.setVisible(bool(getattr(self, "upd_info", None)))
+        self.acc_b2 = btn("", "pill", lambda: self.open_settings(4))
+        h.addWidget(self.upd_b2)
+        h.addWidget(self.acc_b2)
+        h.addWidget(btn("⚙  " + T("settings"), "pill", self.open_settings))
+        top.setVisible(self.showcase)
+        return top
+
     # ---- переходы
     def set_nav(self, key):
-        for k, b in self.nav.items():
+        for k, b in list(self.nav.items()) + list(getattr(self, "nav2", {}).items()):
             b.setProperty("active", "true" if k == key else "false")
             repolish(b)
 
@@ -2011,6 +2283,7 @@ class MainWindow(QMainWindow):
         self.update_quick()
         acc = next((a for a in self.st["accounts"] if a["selected"]), None)
         self.acc_b.setText("☻   " + (acc["name"] if acc else T("no_account")))
+        self.acc_b2.setText("☻  " + (acc["name"] if acc else T("no_account")))
 
     def update_quick(self):
         while self.quick_l.count():
@@ -2128,6 +2401,7 @@ class MainWindow(QMainWindow):
             if info:
                 self.upd_info = info
                 self.upd_b.show()
+                self.upd_b2.show()
                 self.toast(T("update_toast"), "")
         run_async(UPD.check, ok)
 
@@ -2142,6 +2416,7 @@ class MainWindow(QMainWindow):
             return
         self.toast(T("update_downloading"), "")
         self.upd_b.setEnabled(False)
+        self.upd_b2.setEnabled(False)
 
         def work():
             path = UPD.download(info)
@@ -2153,6 +2428,7 @@ class MainWindow(QMainWindow):
 
         def err(e):
             self.upd_b.setEnabled(True)
+            self.upd_b2.setEnabled(True)
             self.toast(str(e), "err")
         run_async(work, ok, err)
 
@@ -2269,6 +2545,14 @@ def shots(outdir, lang="ru", theme="dark"):
         d.close()
         names.append(nm)
     w.go_library()
+    w.open_instance("Выживание с магией")
+    snap("2b-mods-showcase-layout")
+    w.go_library()
+    app.cfg["layout"] = "classic"
+    w.rebuild()
+    snap("13-classic-library")
+    app.cfg["layout"] = "showcase"
+    w.rebuild()
     w.toast(T("saved"), "ok")
     pm = w.grab()
     pm.save(os.path.join(outdir, "12-toast.png"))
@@ -2300,6 +2584,17 @@ def selftest():
             w.go_stats()
             pump(qa, 2)
             w.go_library()
+            w.p_lib.pick("Техно-мир")
+            pump(qa, 2)
+            assert not w.grab().isNull()
+            app.cfg["layout"] = "classic"
+            w.rebuild()
+            w.open_instance("Выживание с магией")
+            w.go_stats()
+            w.go_library()
+            pump(qa, 2)
+            app.cfg["layout"] = "showcase"
+            w.rebuild()
             for i in range(7):
                 d = SettingsDialog(w, i)
                 d.show()
