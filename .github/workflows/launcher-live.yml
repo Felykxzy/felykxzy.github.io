@@ -13,6 +13,7 @@ jobs:
       MESA_GLSL_VERSION_OVERRIDE: "450"
       ALSOFT_DRIVERS: "null"
       LIVE_OUT: live-report
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

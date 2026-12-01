@@ -179,6 +179,15 @@ def t_catalog():
     return "каталог: %d сборок; «%s» установилась как «%s», модов: %d" % (r["total"], pick["title"], n, len(app.I.mods(n)))
 
 
+# 8б. Запуск сборки, скачанной из каталога (много модов, новая версия игры)
+def t_catalog_launch():
+    n = next((i["name"] for i in app.I.list() if "fabulously" in i["name"].lower()), None)
+    assert n, "сборки из каталога нет"
+    m = app.meta(n)
+    r = launch(n, r"Loading Minecraft \S+ with Fabric Loader|Setting user: Tester", limit=900)
+    return "«%s» (%s, %s, модов: %d): %s" % (n, m["mc"], m["loader"], len(app.I.mods(n)), r)
+
+
 # 9. Копия, ярлык, статистика
 def t_misc():
     os.environ["ZEKSI_DESKTOP"] = os.path.join(ROOT, "Desktop")
@@ -194,21 +203,24 @@ def t_misc():
 # 10. Проверка обновления лаунчера по настоящему релизу
 def t_update():
     import urllib.request, json
-    rel = json.loads(urllib.request.urlopen(urllib.request.Request(UPD.API, headers={"User-Agent": "Torchlight"}), timeout=30).read().decode())
+    hd = {"User-Agent": "Torchlight"}
+    if os.environ.get("GITHUB_TOKEN"):
+        hd["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    rel = json.loads(urllib.request.urlopen(urllib.request.Request(UPD.API, headers=hd), timeout=30).read().decode())
     m = re.search(r"build:\s*([0-9a-f]{7,40})", rel.get("body") or "")
     assert m, "в релизе нет строки build: ..."
     names = [a["name"] for a in rel.get("assets", [])]
     need = ["Torchlight-Setup.exe", "Torchlight-mac.zip", "Torchlight-linux.tar.gz"]
     miss = [n for n in need if n not in names]
     assert not miss, "в релизе нет файлов: %s" % miss
-    old = UPD.check(build="0" * 40, suffix=UPD.asset_suffix() if hasattr(UPD, "asset_suffix") else None)
+    old = UPD.check(fetch=lambda u: json.dumps(rel).encode("utf-8"), build="0" * 40)
     return "релиз build %s, файлы на месте; проверка с «старой» сборкой увидела обновление: %s" % (m.group(1)[:7], bool(old))
 
 
 for title, fn in (("Ваниль 1.21.1: настоящий запуск", t_vanilla), ("Fabric 1.21.1 + Fabric API с Modrinth", t_fabric),
                   ("Выключатель мода и зависимости", t_toggle), ("Смена версии Fabric 1.21.1 → 1.20.1 и запуск", t_change_version),
                   ("Forge 1.20.1 через установщик", t_forge), ("NeoForge 1.21.1 через установщик", t_neoforge),
-                  ("Экспорт и импорт .mrpack", t_pack), ("Каталог готовых сборок", t_catalog),
+                  ("Экспорт и импорт .mrpack", t_pack), ("Каталог готовых сборок", t_catalog), ("Запуск сборки из каталога", t_catalog_launch),
                   ("Копия, ярлык, статистика", t_misc), ("Релиз и проверка обновления лаунчера", t_update)):
     step(title, fn)
 
