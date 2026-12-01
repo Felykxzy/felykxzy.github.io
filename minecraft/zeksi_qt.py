@@ -1050,6 +1050,16 @@ class InstancePage(QWidget):
         mrow.addStretch(1)
         form.addRow(T("memory"), mrow)
         form.addRow(T("jvm_args"), self.jvm)
+        self.instance_java = QLineEdit()
+        self.instance_java.setPlaceholderText(T("java_auto"))
+        java_row = QHBoxLayout()
+        java_row.addWidget(self.instance_java, 1)
+        def browse_java():
+            path, _ = QFileDialog.getOpenFileName(self, "Java", "", "Java (java java.exe javaw.exe);;All files (*)")
+            if path:
+                self.instance_java.setText(path)
+        java_row.addWidget(btn(T("open"), "", browse_java))
+        form.addRow("Java", java_row)
         l5.addLayout(form)
         l5.addWidget(lab(T("ver_group"), "h3"))
         vr = QHBoxLayout()
@@ -1151,6 +1161,7 @@ class InstancePage(QWidget):
             if first:
                 self.mem.setValue(int(m.get("mem", 4096)))
                 self.jvm.setText(m.get("jvm_args", ""))
+                self.instance_java.setText(m.get("java_path", ""))
                 self.fill_versions(m)
 
     def fill_versions(self, m):
@@ -1342,7 +1353,7 @@ class InstancePage(QWidget):
         self.win.guard(lambda: self.win.app.backup(self.name))
 
     def save_settings(self):
-        if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text()})) is not None:
+        if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text(), "java_path": self.instance_java.text()})) is not None:
             self.win.toast(T("saved"), "ok")
 
 
@@ -1645,6 +1656,8 @@ class SettingsDialog(QDialog):
         self.upd_check.setChecked(bool(self.s.get("update_check", True)))
         self.discord_presence = QCheckBox(T("discord_presence"))
         self.discord_presence.setChecked(bool(self.s.get("discord_presence", False)))
+        self.animated_background = QCheckBox(T("animated_background"))
+        self.animated_background.setChecked(bool(self.s.get("animated_background", True)))
         self.show_console = QCheckBox(T("show_console"))
         self.show_console.setChecked(bool(self.s.get("show_console", True)))
         row = QHBoxLayout()
@@ -1659,6 +1672,7 @@ class SettingsDialog(QDialog):
         f.addRow("", self.show_console)
         f.addRow("", self.upd_check)
         f.addRow("", self.discord_presence)
+        f.addRow("", self.animated_background)
         return w
 
     def p_java(self):
@@ -1823,7 +1837,7 @@ class SettingsDialog(QDialog):
 
     def apply(self):
         d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "layout": self.layout_c.currentData(), "hide_on_play": self.hide_play.isChecked(),
-             "show_console": self.show_console.isChecked(), "discord_presence": self.discord_presence.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
+             "show_console": self.show_console.isChecked(), "discord_presence": self.discord_presence.isChecked(), "animated_background": self.animated_background.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
              "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
              "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
              "ms_client_id": self.ms_id.text().strip()}
@@ -2072,9 +2086,21 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 
 class Scene(QWidget):
     """Фон «Витрины»: обложка выбранной сборки на всё окно и тёмная подложка под текстом."""
-    def __init__(self):
+    def __init__(self, win):
         super().__init__()
+        self.win = win
         self.name = "Zexora"
+        self.phase = 0
+        self.animation = QTimer(self)
+        self.animation.setInterval(80)
+        self.animation.timeout.connect(self.animate)
+        if not OFFLINE:
+            self.animation.start()
+
+    def animate(self):
+        if self.isVisible() and not self.win.isMinimized() and self.win.app.cfg.get("animated_background", True):
+            self.phase += 1
+            self.update()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -2091,6 +2117,14 @@ class Scene(QWidget):
         g2.setColorAt(.55, QColor(14, 9, 32, 70))
         g2.setColorAt(1, QColor(14, 9, 32, 0))
         p.fillRect(self.rect(), QBrush(g2))
+        if self.win.app.cfg.get("animated_background", True):
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(24):
+                x = (i * 137 + self.phase * (1 + i % 3)) % max(1, self.width())
+                y = (i * 83 - self.phase * (1 + i % 2)) % max(1, self.height())
+                size = 2 + i % 5
+                p.setBrush(QColor(158, 139, 255, 24 + 6 * (i % 5)))
+                p.drawRect(int(x), int(y), size, size)
         p.end()
 
 
@@ -2156,7 +2190,7 @@ class ShowcasePage(QWidget):
         self.win, self.insts, self.sel = win, [], ""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.scene = Scene()
+        self.scene = Scene(win)
         self.scene.setStyleSheet(SHOW_QSS)
         outer.addWidget(self.scene)
         sl = QVBoxLayout(self.scene)
@@ -2480,7 +2514,7 @@ class MainWindow(QMainWindow):
         self.bar.setTextVisible(False)
         self.bar.hide()
         bl.addWidget(self.bar)
-        self.tasks_b = btn("Tasks (0)", "flat", self.open_tasks)
+        self.tasks_b = btn(T("tasks_n", 0), "flat", self.open_tasks)
         bl.addWidget(self.tasks_b)
         self.con_b = btn(T("console"), "flat", self.toggle_console)
         bl.addWidget(self.con_b)
@@ -2619,7 +2653,7 @@ class MainWindow(QMainWindow):
                 self.toast(l["text"], l["kind"])
         tasks = e.get("tasks", [])
         active = sum(t["status"] in ("queued", "running") for t in tasks)
-        self.tasks_b.setText("Tasks (%d)" % active)
+        self.tasks_b.setText(T("tasks_n", active))
         pr = e["prog"]
         if e["busy"]:
             self.bar.show()

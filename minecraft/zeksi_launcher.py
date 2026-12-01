@@ -30,7 +30,7 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     acc = refresh_account(accounts, auth)
     gd = I.game_dir(name)
     o = opts or {}
-    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, o.get("java_path") or None, loader_version=meta.get("loader_version"))
+    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, meta.get("java_path") or o.get("java_path") or None, loader_version=meta.get("loader_version"))
     if meta["loader"] == "fabric":
         import mc_extras as X
         manifests = X.fabric_manifests(I.mods_dir(name), I.mods(name))

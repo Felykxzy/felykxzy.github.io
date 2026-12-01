@@ -292,3 +292,24 @@ assert [(m["pid"], m["version_id"]) for m in bp.mods] == [("root", "r1"), ("dep"
 assert not bp.add_mr("broken", "Broken", "test")
 assert [m["pid"] for m in bp.mods] == ["root", "dep"]
 print("modpack: pinned dependency and rollback verified")
+
+# An incompatible newest version may be skipped in favor of a compatible older one.
+class AlternativeNet:
+    def json(self, url, headers=None):
+        if "/project/alternative/version" in url:
+            return [
+                {"id":"new", "project_id":"alternative", "version_type":"release", "files":[{"filename":"new.jar","url":"https://x/new"}],
+                 "dependencies":[{"dependency_type":"required","project_id":"nonexistent"}]},
+                {"id":"old", "project_id":"alternative", "version_type":"release", "files":[{"filename":"old.jar","url":"https://x/old"}],"dependencies":[]}]
+        if "/project/nonexistent/version" in url:
+            return []
+        if "/project/nonexistent" in url:
+            return {"title":"Missing"}
+        return []
+# Use minimal independent fake instead of network.
+class AlternativeFixture:
+    json = AlternativeNet.json
+alt = P.Builder(AlternativeFixture(), "1.21.1", "fabric", lambda _:None)
+assert alt.add_mr("alternative", "Alternative", "test")
+assert [m["version_id"] for m in alt.mods] == ["old"]
+print("Modrinth candidate fallback verified")

@@ -166,11 +166,17 @@ class App:
         """Install away from the visible instance directory; publish complete packs only."""
         import tempfile
         os.makedirs(self.I.dir, exist_ok=True)
+        task_id = getattr(self._job_local, "id", None)
         def progress_log(msg):
             self.log(msg)
             m = __import__("re").search(r"Скачано файлов: (\d+) из (\d+)", str(msg))
             if m:
-                self.progress(int(m.group(1)), int(m.group(2)), "Файлы сборки")
+                with self.lock:
+                    task = self._active.get(task_id)
+                    if task:
+                        task["progress"] = {"done": int(m.group(1)), "total": int(m.group(2)), "label": "Файлы сборки"}
+                        if task_id == next(iter(self._active), None):
+                            self.prog = dict(task["progress"])
         with tempfile.TemporaryDirectory(prefix=".zexora-stage-", dir=self.I.dir) as temp:
             staged = C.Instances(temp)
             name = K.import_pack(path, staged, net, progress_log)
@@ -201,7 +207,7 @@ class App:
                 "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
                 "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "layout": c.get("layout", "showcase"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
                 "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
-                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True)), "discord_presence": bool(c.get("discord_presence", False))},
+                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True)), "discord_presence": bool(c.get("discord_presence", False)), "animated_background": bool(c.get("animated_background", True))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
                 "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
 
@@ -939,9 +945,15 @@ class App:
         self._ensure_mutable(name)
         self.meta(name)
         mem = max(1024, min(32768, int(a.get("mem", 4096))))
-        self.I.update(name, mem=mem)
+        updates = {"mem": mem}
         if "jvm_args" in a:
-            self.I.update(name, jvm_args=str(a["jvm_args"]).strip())
+            updates["jvm_args"] = str(a["jvm_args"]).strip()
+        if "java_path" in a:
+            path = str(a["java_path"]).strip()
+            if path and not os.path.isfile(path):
+                raise C.LauncherError("Java не найдена: " + path)
+            updates["java_path"] = path
+        self.I.update(name, **updates)
         self.touch()
 
     def delete(self, name):
@@ -999,7 +1011,7 @@ class App:
         for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
             if a.get(k):
                 self.cfg[k] = max(lo, min(hi, int(a[k])))
-        for k in ("fullscreen", "hide_on_play", "show_console", "update_check", "discord_presence"):
+        for k in ("fullscreen", "hide_on_play", "show_console", "update_check", "discord_presence", "animated_background"):
             if k in a:
                 self.cfg[k] = bool(a[k])
         P.save_cfg(self.cfg)

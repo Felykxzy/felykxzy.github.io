@@ -234,27 +234,37 @@ class Builder:
     def mr_search(self, query, categories=None, limit=12, offset=0):
         return self.mr_search_full(query, categories, limit, offset).get("hits", [])
 
-    def mr_version(self, pid):
+    def mr_versions(self, pid):
         q = urllib.parse.urlencode({"loaders": json.dumps(self.cats()), "game_versions": json.dumps([self.mc])})
         vs = self.net.json("%s/project/%s/version?%s" % (MR, pid, q))
         if not vs:
-            return None
-        rel = [v for v in vs if v.get("version_type") == "release"]
-        return (rel or vs)[0]
+            return []
+        return sorted(vs, key=lambda v: v.get("version_type") != "release")
+
+    def mr_version(self, pid):
+        vs = self.mr_versions(pid)
+        return vs[0] if vs else None
 
     def add_mr(self, pid, title, why, depth=0, version_id=None):
         """Resolve required dependencies transactionally, including pinned versions."""
-        snapshot = (list(self.mods), set(self.seen_ids), set(self.seen), dict(self.incompat))
+        if depth > 100:
+            return False
         try:
-            ok = self._add_mr(pid, title, why, depth, version_id)
-            if ok:
-                return True
+            existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None) if pid else None
+            candidates = [None] if version_id or existing else self.mr_versions(pid)[:8] if pid else []
+            for candidate in candidates:
+                snapshot = (list(self.mods), set(self.seen_ids), set(self.seen), dict(self.incompat))
+                try:
+                    if self._add_mr(pid, title, why, depth, version_id, candidate):
+                        return True
+                except Exception as e:
+                    self.log("  ! %s: %s" % (title, e))
+                self.mods[:], self.seen_ids, self.seen, self.incompat = snapshot
         except Exception as e:
             self.log("  ! %s: %s" % (title, e))
-        self.mods[:], self.seen_ids, self.seen, self.incompat = snapshot
         return False
 
-    def _add_mr(self, pid, title, why, depth, version_id):
+    def _add_mr(self, pid, title, why, depth, version_id, candidate=None):
         if depth > 100:
             raise RuntimeError("Слишком глубокая цепочка зависимостей")
         if version_id:
@@ -270,15 +280,16 @@ class Builder:
             existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
             if existing:
                 return True
-            v = self.mr_version(pid)
+            v = candidate
         if not v or not pid:
             return False
         pid = v.get("project_id") or pid
         existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
         if existing:
             return not version_id or existing.get("version_id") == version_id
-        if pid in self.incompat:
-            self.log("  - %s: конфликт с %s" % (title, self.incompat[pid]))
+        conflict = self.incompat.get(pid) or self.incompat.get("version:" + str(v.get("id")))
+        if conflict:
+            self.log("  - %s: конфликт с %s" % (title, conflict))
             return False
         files = [f for f in v.get("files", []) if str(f.get("filename", "")).lower().endswith(".jar")
                  and os.path.basename(f["filename"]) == f["filename"] and "\\\\" not in f["filename"]
@@ -292,7 +303,7 @@ class Builder:
                 other = d.get("project_id")
                 pinned = d.get("version_id")
                 if any(m.get("src") == "Modrinth" and
-                       ((other and m.get("pid") == other) or (pinned and m.get("version_id") == pinned))
+                       ((pinned and m.get("version_id") == pinned) or (not pinned and other and m.get("pid") == other))
                        for m in self.mods):
                     return False
         self.seen_ids.add("mr:" + pid)
@@ -302,8 +313,11 @@ class Builder:
                           "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"),
                           "src": "Modrinth", "why": why, "pid": pid, "version_id": v.get("id")})
         for d in deps:
-            if d.get("dependency_type") == "incompatible" and d.get("project_id"):
-                self.incompat[d["project_id"]] = title
+            if d.get("dependency_type") == "incompatible":
+                if d.get("version_id"):
+                    self.incompat["version:" + d["version_id"]] = title
+                elif d.get("project_id"):
+                    self.incompat[d["project_id"]] = title
         for d in deps:
             if d.get("dependency_type") != "required":
                 continue
