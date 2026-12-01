@@ -177,14 +177,19 @@ class App:
             self.cfg.update(mc=mcv, loader=loader)
             P.save_cfg(self.cfg)
             self.I.update(n, mem=X.suggest_mem(len(self.I.mods(n))))
+            issues = self.preflight(n)
+            hard = [i for i in issues if i["kind"] != "conflicts"]
+            if hard:
+                self.log("Сборка «%s» сохранена, но обнаружено проблем: %d. Исправь их перед запуском." % (n, len(hard)), "err")
+                return None
             return n
-        return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» готова. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» создана. Проверка в реальной игре ещё не выполнена." % n if n else None)
 
     def preflight(self, name):
         m = self.meta(name)
         if m["loader"] != "fabric":
             return []
-        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name))
+        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name), minecraft=m["mc"])
 
     def play(self, name, join=None):
         if self.running(name):
