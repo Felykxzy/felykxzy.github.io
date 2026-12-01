@@ -1180,7 +1180,51 @@ class InstancePage(QWidget):
             self._fill = False
 
     def install_missing(self):
-        self.win.guard(lambda: self.win.app.install_missing(self.name))
+        from urllib.parse import urlencode
+        d = QDialog(self)
+        d.setWindowTitle(T("missing_window"))
+        d.resize(850, 500)
+        layout = QVBoxLayout(d)
+        layout.addWidget(lab(T("missing_window"), "h2"))
+        layout.addWidget(lab(T("missing_help"), "muted", True))
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels([T("missing_id"), T("missing_status"), "Modrinth", "CurseForge"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(table, 1)
+        known = set(self.win.app.missing_deps(self.name))
+        auto = btn(T("missing_auto"), "primary", lambda: self.win.guard(lambda: self.win.app.install_missing(self.name)))
+        def refresh():
+            missing = set(self.win.app.missing_deps(self.name))
+            known.update(missing)
+            table.setRowCount(len(known))
+            for i, dep in enumerate(sorted(known)):
+                table.setItem(i, 0, QTableWidgetItem(dep))
+                table.setItem(i, 1, QTableWidgetItem(T("missing_wait") if dep in missing else T("missing_done")))
+                mr = "https://modrinth.com/mods?" + urlencode({"q": dep})
+                cf = "https://www.curseforge.com/minecraft/search?" + urlencode({"class": "mc-mods", "search": dep})
+                for col, url in ((2, mr), (3, cf)):
+                    table.setCellWidget(i, col, btn(T("missing_search"), "small", lambda u=url: QDesktopServices.openUrl(QUrl(u))))
+            auto.setEnabled(bool(missing) and not self.win.app.busy and not self.win.app.running(self.name))
+        def import_files():
+            files, _ = QFileDialog.getOpenFileNames(d, T("missing_import"), os.path.expanduser("~/Downloads"), "Minecraft mods (*.jar)")
+            for path in files:
+                self.win.guard(lambda p=path: self.win.app.import_missing_jar(self.name, p))
+            refresh()
+            self.refresh()
+        row = QHBoxLayout()
+        row.addWidget(auto)
+        row.addWidget(btn(T("missing_import"), "", import_files))
+        row.addWidget(btn(T("missing_folder"), "", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.win.app.I.mods_dir(self.name)))))
+        layout.addLayout(row)
+        timer = QTimer(d)
+        timer.setInterval(1500)
+        timer.timeout.connect(refresh)
+        refresh()
+        timer.start()
+        d.exec()
+        timer.stop()
+        self.refresh()
 
     def off_incompat(self):
         self.win.guard(lambda: self.win.app.disable_incompatible(self.name))
@@ -1554,6 +1598,8 @@ class SettingsDialog(QDialog):
         self.hide_play.setChecked(bool(self.s.get("hide_on_play")))
         self.upd_check = QCheckBox(T("update_check"))
         self.upd_check.setChecked(bool(self.s.get("update_check", True)))
+        self.discord_presence = QCheckBox(T("discord_presence"))
+        self.discord_presence.setChecked(bool(self.s.get("discord_presence", False)))
         self.show_console = QCheckBox(T("show_console"))
         self.show_console.setChecked(bool(self.s.get("show_console", True)))
         row = QHBoxLayout()
@@ -1567,6 +1613,7 @@ class SettingsDialog(QDialog):
         f.addRow("", self.hide_play)
         f.addRow("", self.show_console)
         f.addRow("", self.upd_check)
+        f.addRow("", self.discord_presence)
         return w
 
     def p_java(self):
@@ -1731,7 +1778,7 @@ class SettingsDialog(QDialog):
 
     def apply(self):
         d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "layout": self.layout_c.currentData(), "hide_on_play": self.hide_play.isChecked(),
-             "show_console": self.show_console.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
+             "show_console": self.show_console.isChecked(), "discord_presence": self.discord_presence.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
              "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
              "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
              "ms_client_id": self.ms_id.text().strip()}
@@ -2298,6 +2345,11 @@ class MainWindow(QMainWindow):
         self.timer.setInterval(600)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
+        if not OFFLINE:
+            import mc_discord
+            self.discord = mc_discord.Presence(app)
+            self.discord.start()
+            QApplication.instance().aboutToQuit.connect(self.discord.stop)
         self.poll()
 
     # ---- постройка окна (повторяется при смене языка/темы)
