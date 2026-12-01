@@ -309,7 +309,7 @@ class AlternativeNet:
 # Use minimal independent fake instead of network.
 class AlternativeFixture:
     json = AlternativeNet.json
-alt = P.Builder(AlternativeFixture(), "1.21.1", "fabric", lambda _:None)
+alt = M.Builder(AlternativeFixture(), "1.21.1", "fabric", lambda _:None)
 assert alt.add_mr("alternative", "Alternative", "test")
 assert [m["version_id"] for m in alt.mods] == ["old"]
 print("Modrinth candidate fallback verified")
