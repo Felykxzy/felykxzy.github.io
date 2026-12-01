@@ -1711,7 +1711,19 @@ class SettingsDialog(QDialog):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(lab("Torchlight  " + C.LAUNCHER_VERSION, "h2"))
+        try:
+            import build_info
+            branch = getattr(build_info, "BUILD_BRANCH", "unknown")
+            build_date = getattr(build_info, "BUILD_DATE", "unknown")
+            build_id = str(build_info.BUILD_ID)
+        except ImportError:
+            branch, build_date, build_id = "local", "unknown", ""
+        version = "1.1.0-dev" if branch == "torchlight-dev" else C.LAUNCHER_VERSION
+        v.addWidget(lab("Torchlight  " + version, "h2"))
+        details = "Branch: %s\nBuild: %s\nBuilt (UTC): %s" % (branch, build_id[:12] or "local", build_date)
+        info = lab(details, "muted", True)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(info)
         v.addWidget(lab(T("about_text"), "muted", True))
         v.addWidget(btn("github.com/Felykxzy/felykxzy.github.io", "flat",
                         lambda: QDesktopServices.openUrl(QUrl("https://github.com/Felykxzy/felykxzy.github.io"))), 0, Qt.AlignmentFlag.AlignLeft)
