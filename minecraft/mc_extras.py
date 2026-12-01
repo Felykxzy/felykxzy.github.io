@@ -621,3 +621,79 @@ def mod_graph(mods_dir, files):
             if o and o != fn:
                 out[o]["needed_by"].append((infos[fn] or {}).get("name") or fn)
     return out
+
+
+def fabric_version_matches(version, predicate):
+    """Conservative subset of Fabric predicates; None means not understood."""
+    import re
+    if isinstance(predicate, list):
+        results = [fabric_version_matches(version, p) for p in predicate]
+        return True if True in results else None if None in results else False
+    if not isinstance(predicate, str):
+        return None
+    def parts(v):
+        v = v.split("+", 1)[0]
+        if not re.fullmatch(r"\d+(?:\.\d+)*", v):
+            return None
+        return tuple(int(x) for x in v.split("."))
+    results = []
+    for token in predicate.split():
+        if token == "*":
+            results.append(True)
+            continue
+        m = re.fullmatch(r"(>=|<=|>|<|=)?(.+)", token)
+        op, target = m.group(1) or "=", m.group(2)
+        if op == "=" and version == target:
+            results.append(True)
+            continue
+        if op == "=" and re.fullmatch(r"\d+(?:\.\d+)*\.(?:x|X|\*)", target):
+            v = parts(version)
+            prefix = parts(target.rsplit(".", 1)[0])
+            results.append(None if v is None else v[:len(prefix)] == prefix)
+            continue
+        a, b = parts(version), parts(target)
+        if a is None or b is None:
+            results.append(None)
+            continue
+        n = max(len(a), len(b))
+        a, b = a + (0,) * (n-len(a)), b + (0,) * (n-len(b))
+        results.append({"=": a == b, ">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op])
+    return False if False in results else None if not results or None in results else True
+
+
+def fabric_preflight(mods_dir, files):
+    """Report definite conflicts and missing/version-incompatible dependencies."""
+    import zipfile
+    manifests = {}
+    for fn in files:
+        try:
+            with zipfile.ZipFile(os.path.join(mods_dir, fn)) as z:
+                if z.getinfo("fabric.mod.json").file_size > 1024 * 1024:
+                    continue
+                j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
+            if j.get("id"):
+                manifests[fn] = j
+        except Exception:
+            continue
+    by_id = {}
+    for fn, j in manifests.items():
+        by_id.setdefault(j["id"], []).append((fn, j))
+    graph = mod_graph(mods_dir, files)
+    issues = []
+    for fn, j in manifests.items():
+        for dep in graph.get(fn, {}).get("missing", []):
+            issues.append({"kind": "missing", "mod": j["id"], "target": dep, "required": str(j.get("depends", {}).get(dep, "*")), "file": fn})
+        for kind in ("depends", "breaks", "conflicts"):
+            rules = j.get(kind) or {}
+            if not isinstance(rules, dict):
+                continue
+            for dep, pred in rules.items():
+                for other, metadata in by_id.get(dep, []):
+                    if other == fn:
+                        continue
+                    version = str(metadata.get("version", ""))
+                    matched = fabric_version_matches(version, pred)
+                    if (kind == "depends" and matched is False) or (kind != "depends" and matched is True):
+                        issues.append({"kind": "version" if kind == "depends" else kind, "mod": j["id"], "target": dep,
+                                       "required": str(pred), "actual": version, "file": fn, "other_file": other})
+    return issues
