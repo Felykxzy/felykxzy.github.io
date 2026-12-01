@@ -1,0 +1,37 @@
+name: Torchlight — живая проверка игры
+on: workflow_dispatch
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: "1"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      MESA_GL_VERSION_OVERRIDE: "4.5"
+      MESA_GLSL_VERSION_OVERRIDE: "450"
+      ALSOFT_DRIVERS: "null"
+      LIVE_OUT: live-report
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Виртуальный экран и видеодрайвер
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libglu1-mesa libxrandr2 libxcursor1 libxxf86vm1 libxi6 libxrender1 libxext6 libxtst6 libopenal1 || true
+          sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2 || true
+      - name: Живой запуск
+        run: |
+          mkdir -p live-report
+          xvfb-run -a -s "-screen 0 1280x720x24" python minecraft/live_test.py 2>&1 | tee live-report/run.txt || true
+      - name: Отчёт в ветку live-results
+        if: always()
+        run: |
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git checkout --orphan live-results
+          git rm -rf --cached . > /dev/null 2>&1 || true
+          git add -f live-report
+          git commit -qm "живая проверка"
+          git push -f origin live-results
