@@ -661,39 +661,89 @@ def fabric_version_matches(version, predicate):
     return False if False in results else None if not results or None in results else True
 
 
-def fabric_preflight(mods_dir, files):
-    """Report definite conflicts and missing/version-incompatible dependencies."""
+def fabric_manifests(mods_dir, files):
+    """Read client-visible Fabric metadata, including bounded declared nested JARs."""
     import zipfile
-    manifests = {}
+    result = []
+    budget = [128 * 1024 * 1024, 512]
+    def visit(z, owner, depth):
+        if depth > 8 or budget[1] <= 0:
+            return
+        try:
+            if z.getinfo("fabric.mod.json").file_size > 1024 * 1024:
+                return
+            j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
+            if not isinstance(j, dict) or not j.get("id") or j.get("environment") == "server":
+                return
+            result.append((owner, depth, j))
+            for entry in j.get("jars") or []:
+                path = entry.get("file") if isinstance(entry, dict) else entry
+                if not isinstance(path, str):
+                    continue
+                try:
+                    size = z.getinfo(path).file_size
+                    if size > budget[0] or budget[1] <= 0:
+                        continue
+                    budget[0] -= size
+                    budget[1] -= 1
+                    with zipfile.ZipFile(io.BytesIO(z.read(path))) as child:
+                        visit(child, owner, depth + 1)
+                except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+                    continue
+        except (KeyError, OSError, ValueError, zipfile.BadZipFile):
+            return
     for fn in files:
         try:
             with zipfile.ZipFile(os.path.join(mods_dir, fn)) as z:
-                if z.getinfo("fabric.mod.json").file_size > 1024 * 1024:
-                    continue
-                j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
-            if j.get("id"):
-                manifests[fn] = j
-        except Exception:
+                visit(z, fn, 0)
+        except (OSError, zipfile.BadZipFile):
             continue
+    return result
+
+
+def fabric_preflight(mods_dir, files, java_version=None, minecraft=None):
+    """Report definite metadata conflicts; unknown predicates are not guessed."""
+    manifests = fabric_manifests(mods_dir, files)
     by_id = {}
-    for fn, j in manifests.items():
-        by_id.setdefault(j["id"], []).append((fn, j))
-    graph = mod_graph(mods_dir, files)
+    for fn, depth, j in manifests:
+        aliases = [x for x in (j.get("provides") or []) if isinstance(x, str)]
+        for mid in [j["id"]] + aliases:
+            by_id.setdefault(mid, []).append((fn, depth, j))
     issues = []
-    for fn, j in manifests.items():
-        for dep in graph.get(fn, {}).get("missing", []):
-            issues.append({"kind": "missing", "mod": j["id"], "target": dep, "required": str(j.get("depends", {}).get(dep, "*")), "file": fn})
+    for mid, entries in by_id.items():
+        roots = [(fn, j) for fn, depth, j in entries if depth == 0 and j["id"] == mid]
+        if len(roots) > 1:
+            issues.append({"kind": "duplicate", "mod": mid, "target": mid, "required": "one installed version",
+                           "actual": ", ".join(str(j.get("version", "?")) for _, j in roots), "file": roots[0][0]})
+    for fn, depth, j in manifests:
         for kind in ("depends", "breaks", "conflicts"):
             rules = j.get(kind) or {}
             if not isinstance(rules, dict):
                 continue
             for dep, pred in rules.items():
-                for other, metadata in by_id.get(dep, []):
-                    if other == fn:
+                candidates = by_id.get(dep, [])
+                if dep in ("java", "minecraft"):
+                    version = java_version if dep == "java" else minecraft
+                    if version is None:
                         continue
-                    version = str(metadata.get("version", ""))
-                    matched = fabric_version_matches(version, pred)
-                    if (kind == "depends" and matched is False) or (kind != "depends" and matched is True):
-                        issues.append({"kind": "version" if kind == "depends" else kind, "mod": j["id"], "target": dep,
-                                       "required": str(pred), "actual": version, "file": fn, "other_file": other})
+                    candidates = [("", 0, {"version": str(version)})]
+                elif dep in SYSTEM_IDS:
+                    continue
+                if not candidates:
+                    if kind == "depends":
+                        issues.append({"kind": "missing", "mod": j["id"], "target": dep, "required": str(pred), "file": fn})
+                    continue
+                versions = [(other, str(md.get("version", ""))) for other, _, md in candidates if md is not j]
+                if not versions:
+                    continue
+                matches = [(other, version, fabric_version_matches(version, pred)) for other, version in versions]
+                # Fabric may select one of multiple bundled versions; report only definite failures.
+                if kind == "depends":
+                    bad = all(match is False for _, _, match in matches)
+                else:
+                    bad = all(match is True for _, _, match in matches)
+                if bad:
+                    other, version, _ = matches[0]
+                    issues.append({"kind": "version" if kind == "depends" else kind, "mod": j["id"], "target": dep,
+                                   "required": str(pred), "actual": version, "file": fn, "other_file": other})
     return issues
