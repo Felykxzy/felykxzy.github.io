@@ -30,8 +30,8 @@ NEO_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 LOADERS = ("fabric", "quilt", "forge", "neoforge")
 FABRIC_META = "https://meta.fabricmc.net/v2"
 QUILT_META = "https://meta.quiltmc.org/v3"
-LAUNCHER_NAME = "Torchlight"
-LAUNCHER_VERSION = "1.0"
+LAUNCHER_NAME = "Zexora"
+LAUNCHER_VERSION = "1.2.0-dev"
 NO_WINDOW = 0x08000000
 
 
