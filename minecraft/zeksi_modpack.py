@@ -242,53 +242,83 @@ class Builder:
         rel = [v for v in vs if v.get("version_type") == "release"]
         return (rel or vs)[0]
 
-    def add_mr(self, pid, title, why, depth=0):
-        key = "mr:" + pid
-        if key in self.seen_ids or norm(title) in self.seen:
-            return True
+    def add_mr(self, pid, title, why, depth=0, version_id=None):
+        """Resolve required dependencies transactionally, including pinned versions."""
+        snapshot = (list(self.mods), set(self.seen_ids), set(self.seen), dict(self.incompat))
+        try:
+            ok = self._add_mr(pid, title, why, depth, version_id)
+            if ok:
+                return True
+        except Exception as e:
+            self.log("  ! %s: %s" % (title, e))
+        self.mods[:], self.seen_ids, self.seen, self.incompat = snapshot
+        return False
+
+    def _add_mr(self, pid, title, why, depth, version_id):
+        if depth > 100:
+            raise RuntimeError("Слишком глубокая цепочка зависимостей")
+        if version_id:
+            v = self.net.json(MR + "/version/" + urllib.parse.quote(str(version_id), safe=""))
+            if pid and v.get("project_id") != pid:
+                return False
+            pid = v.get("project_id")
+            if self.mc not in v.get("game_versions", []) or not set(self.cats()).intersection(v.get("loaders", [])):
+                return False
+        else:
+            if not pid:
+                return False
+            existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
+            if existing:
+                return True
+            v = self.mr_version(pid)
+        if not v or not pid:
+            return False
+        pid = v.get("project_id") or pid
+        existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
+        if existing:
+            return not version_id or existing.get("version_id") == version_id
         if pid in self.incompat:
-            self.log("  - %s: пропускаю, он не дружит с «%s»" % (title, self.incompat[pid]))
+            self.log("  - %s: конфликт с %s" % (title, self.incompat[pid]))
             return False
-        v = self.mr_version(pid)
-        if not v:
-            return False
-        files = v.get("files") or []
+        files = [f for f in v.get("files", []) if str(f.get("filename", "")).lower().endswith(".jar")
+                 and os.path.basename(f["filename"]) == f["filename"] and "\\\\" not in f["filename"]
+                 and f.get("url", "").startswith("https://")]
         f = next((x for x in files if x.get("primary")), files[0] if files else None)
-        if not f:
+        if not f or any(m["filename"] == f["filename"] for m in self.mods):
             return False
         deps = v.get("dependencies") or []
-        if any(d.get("dependency_type") == "incompatible" and ("mr:" + str(d.get("project_id"))) in self.seen_ids for d in deps):
-            self.log("  - %s: не дружит с уже добавленным модом, пропускаю" % title)
-            return False
-        self.seen_ids.add(key)
+        for d in deps:
+            if d.get("dependency_type") == "incompatible":
+                other = d.get("project_id")
+                pinned = d.get("version_id")
+                if any(m.get("src") == "Modrinth" and
+                       ((other and m.get("pid") == other) or (pinned and m.get("version_id") == pinned))
+                       for m in self.mods):
+                    return False
+        self.seen_ids.add("mr:" + pid)
         self.seen.add(norm(title))
         hs = f.get("hashes") or {}
-        entry = {"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why, "pid": pid}
-        self.mods.append(entry)
+        self.mods.append({"title": title, "filename": f["filename"], "url": f["url"],
+                          "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"),
+                          "src": "Modrinth", "why": why, "pid": pid, "version_id": v.get("id")})
         for d in deps:
             if d.get("dependency_type") == "incompatible" and d.get("project_id"):
                 self.incompat[d["project_id"]] = title
-        self.log("  + %s (Modrinth)" % title)
-        if depth < 4:
-            lost = None
-            for d in deps:
-                if d.get("dependency_type") == "required" and d.get("project_id"):
-                    try:
-                        p = self.net.json("%s/project/%s" % (MR, d["project_id"]))
-                    except Exception as e:
-                        self.log("  ! Не удалось проверить зависимость %s: %s" % (d["project_id"], e))
-                        lost = lost or d["project_id"]
-                        continue
-                    if not self.add_mr(d["project_id"], p.get("title", d["project_id"]), "нужен для «%s»" % title, depth + 1) and not lost:
-                        lost = p.get("title", d["project_id"])
-            if lost:
-                # без обязательного мода этот не запустится: убираем его
-                if entry in self.mods:
-                    self.mods.remove(entry)
-                self.seen_ids.discard(key)
-                self.seen.discard(norm(title))
-                self.log("  - %s: убрал, для него нет нужного мода «%s» под %s %s" % (title, lost, self.loader, self.mc))
+        for d in deps:
+            if d.get("dependency_type") != "required":
+                continue
+            other, pinned = d.get("project_id"), d.get("version_id")
+            if not other and pinned:
+                other = self.net.json(MR + "/version/" + urllib.parse.quote(str(pinned), safe="")).get("project_id")
+            if not other:
+                self.log("  ! Неизвестная обязательная зависимость: %s" % d)
                 return False
+            p = self.net.json(MR + "/project/" + urllib.parse.quote(str(other), safe=""))
+            label = p.get("title", other)
+            if not self.add_mr(other, label, "нужен для «%s»" % title, depth + 1, pinned):
+                self.log("  ! %s: не удалось подобрать зависимость %s" % (title, label))
+                return False
+        self.log("  + %s (Modrinth)" % title)
         return True
 
     # --- CurseForge ---
