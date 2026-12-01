@@ -23,3 +23,16 @@ try: U.download({"url": "u", "name": "a.exe", "size": 9}, opener=lambda u: R(b"D
 except C.LauncherError as e: assert "не полностью" in str(e)
 calls = []; U.run_installer("x.exe", lambda c: calls.append(c)); assert calls[0][1:] == ["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
 print("обновления: проверка версии, скачивание и запуск установщика проверены")
+
+# DEV channel: never choose a stable or older release.
+devtag = "torchlight-dev-1234567890ab"
+devasset = {"name": "Torchlight-Setup.exe", "browser_download_url": "https://github.com/" + U.REPO + "/releases/download/" + devtag + "/Torchlight-Setup.exe", "size": 4}
+def dev_fetch(url):
+    if "/compare/" in url:
+        return json.dumps({"status": "ahead"}).encode()
+    return json.dumps([{"tag_name": devtag, "prerelease": True, "target_commitish": "1234567890abcdef", "assets": [devasset]}]).encode()
+assert U.check(dev_fetch, "abcdef1234567890", "Setup.exe", branch="torchlight-dev")["build"] == "1234567890ab"
+assert U.check(dev_fetch, "1234567890abcdef", "Setup.exe", branch="torchlight-dev") is None
+def older_fetch(url):
+    return b'{"status":"behind"}' if "/compare/" in url else dev_fetch(url)
+assert U.check(older_fetch, "abcdef1234567890", "Setup.exe", branch="torchlight-dev") is None
