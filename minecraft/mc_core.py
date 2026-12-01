@@ -30,6 +30,25 @@ NEO_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 LOADERS = ("fabric", "quilt", "forge", "neoforge")
 FABRIC_META = "https://meta.fabricmc.net/v2"
 QUILT_META = "https://meta.quiltmc.org/v3"
+def java_major(path):
+    """Inspect the executable that will actually launch Minecraft."""
+    try:
+        if os.path.basename(path).lower() == "javaw.exe":
+            console = os.path.join(os.path.dirname(path), "java.exe")
+            if os.path.isfile(console):
+                path = console
+        kwargs = {"capture_output": True, "text": True, "errors": "replace", "timeout": 10}
+        if sys.platform.startswith("win"):
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run([path, "-version"], **kwargs)
+        if proc.returncode:
+            return None
+        m = re.search(r'(?:openjdk|java)\s+version\s+"(?:1\.)?(\d+)', proc.stderr + "\n" + proc.stdout)
+        return int(m.group(1)) if m else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 LAUNCHER_NAME = "Zexora"
 LAUNCHER_VERSION = "1.2.0-dev"
 NO_WINDOW = 0x08000000
