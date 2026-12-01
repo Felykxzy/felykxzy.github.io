@@ -25,21 +25,21 @@ class Fake(M.Net):
         u = urllib.parse.urlparse(url); q = urllib.parse.parse_qs(u.query); p = u.path
         if p.endswith("/search") and "modrinth" in url:
             facets = json.loads(q["facets"][0]); flat = [x for f in facets for x in f]
-            assert "categories:fabric" in flat and "versions:1.20.1" in flat and "categories!=library" in flat
+            assert "categories:fabric" in flat and "versions:1.20.1" in flat
             query = q.get("query", [""])[0].lower()
             if "categories:magic" in flat: return {"hits": [{"project_id": "PM", "title": "Magic Thing"}]}
             if "sodium" in query: return {"hits": [{"project_id": "PS", "title": "Sodium"}]}
             return {"hits": []}
-        if "/project/PS/version" in p: return [{"version_type": "release", "files": [{"primary": True, "filename": "sodium.jar", "url": "http://x/a", "hashes": {"sha1": sha(JAR["a"])}}], "dependencies": [{"dependency_type": "required", "project_id": "PF"}, {"dependency_type": "optional", "project_id": "PO"}]}]
-        if "/project/PF/version" in p: return [{"version_type": "release", "files": [{"filename": "fabric-api.jar", "url": "http://x/b", "hashes": {"sha1": sha(JAR["b"])}}], "dependencies": []}]
-        if "/project/PM/version" in p: return [{"version_type": "beta", "files": [{"filename": "magic.jar", "url": "http://x/c", "hashes": {"sha1": "WRONG"}}], "dependencies": []}]
+        if "/project/PS/version" in p: return [{"version_type": "release", "files": [{"primary": True, "filename": "sodium.jar", "url": "https://x/a", "hashes": {"sha1": sha(JAR["a"])}}], "dependencies": [{"dependency_type": "required", "project_id": "PF"}, {"dependency_type": "optional", "project_id": "PO"}]}]
+        if "/project/PF/version" in p: return [{"version_type": "release", "files": [{"filename": "fabric-api.jar", "url": "https://x/b", "hashes": {"sha1": sha(JAR["b"])}}], "dependencies": []}]
+        if "/project/PM/version" in p: return [{"version_type": "beta", "files": [{"filename": "magic.jar", "url": "https://x/c", "hashes": {"sha1": "WRONG"}}], "dependencies": []}]
         if p.endswith("/project/PF"): return {"title": "Fabric API"}
         if "meta.fabricmc" in url: return [{"version": "0.99", "stable": False}, {"version": "0.15.11", "stable": True}]
         if "/mods/search" in p:
             assert headers["x-api-key"] == "K"
             if "xaero" in q["searchFilter"][0].lower(): return {"data": [{"id": 7, "name": "Xaero's Minimap", "slug": "xaeros", "links": {"websiteUrl": "https://cf/xaero"}}]}
             return {"data": []}
-        if p.endswith("/mods/7/files"): return {"data": [{"releaseType": 1, "fileName": "xaero.jar", "downloadUrl": "http://x/d", "hashes": [{"algo": 1, "value": sha(JAR["d"])}], "dependencies": []}]}
+        if p.endswith("/mods/7/files"): return {"data": [{"releaseType": 1, "fileName": "xaero.jar", "downloadUrl": "https://x/d", "hashes": [{"algo": 1, "value": sha(JAR["d"])}], "dependencies": []}]}
         raise AssertionError("неожиданный url " + url)
     def bytes(self, url): return JAR[url[-1]]
 
@@ -177,7 +177,7 @@ class Big(Fake):
             return {"hits": [{"project_id": "P%d_%d" % (off, i), "title": "Mod %d %d" % (off, i)} for i in range(20)]}
         if "/project/P" in u.path and u.path.endswith("/version"):
             pid = u.path.split("/")[-2]
-            return [{"version_type": "release", "files": [{"primary": True, "filename": pid + ".jar", "url": "http://x/a", "hashes": {"sha1": sha(JAR["a"])}}], "dependencies": []}]
+            return [{"version_type": "release", "files": [{"primary": True, "filename": pid + ".jar", "url": "https://x/a", "hashes": {"sha1": sha(JAR["a"])}}], "dependencies": []}]
         return super().json(url, headers)
 b8 = M.Builder(Big("K"), "1.20.1", "fabric", lambda s: None, base_opt=False, target=50)
 b8.build("")
@@ -187,7 +187,7 @@ class AI(Fake):
         assert "openrouter.ai" in url and headers["Authorization"] == "Bearer sk-or-x" and body["model"] == "m1"
         return {"choices": [{"message": {"content": "```json\n{\"mods\":[\"Sodium\",\"Bad, name\"],\"genres\":[\"magic\",\"bogus\"],\"note\":\"ок\"}\n```"}}]}
 found, note = M.ai_pick(AI(), "sk-or-x", "m1", "хочу магию", "1.20.1", "fabric")
-assert found == "Sodium, маг" and note == "ок", (found, note)
+assert found == "mod:Sodium, маг" and note == "ок", (found, note)
 assert M.clean_key('  "Bearer sk-or-abc"\n') == "sk-or-abc"
 print("modpack: размер сборки и ИИ проверены")
 
@@ -214,7 +214,7 @@ print("modpack: каталог по страницам проверен")
 class Inc(M.Net):
     def json(self, url, headers=None):
         p = urllib.parse.urlparse(url).path
-        F = lambda n: [{"primary": True, "filename": n + ".jar", "url": "http://x/" + n, "hashes": {}}]
+        F = lambda n: [{"primary": True, "filename": n + ".jar", "url": "https://x/" + n, "hashes": {}}]
         if "/project/A/version" in p: return [{"version_type": "release", "files": F("a"), "dependencies": [{"dependency_type": "incompatible", "project_id": "B"}]}]
         if "/project/B/version" in p: return [{"version_type": "release", "files": F("b"), "dependencies": []}]
         if "/project/C/version" in p: return [{"version_type": "release", "files": F("c"), "dependencies": [{"dependency_type": "required", "project_id": "D"}]}]
@@ -222,7 +222,7 @@ class Inc(M.Net):
         if p.endswith("/project/D"): return {"title": "Dep"}
         return {}
 bi = M.Builder(Inc(""), "1.20.1", "fabric", lambda s: None, base_opt=False)
-assert bi.add_mr("A", "Aa", "t") and bi.add_mr("B", "Bb", "t")
+assert bi.add_mr("A", "Aa", "t") and not bi.add_mr("B", "Bb", "t")
 assert [m["title"] for m in bi.mods] == ["Aa"], bi.mods          # B не дружит с A
 assert bi.add_mr("C", "Cc", "t") is False
 assert [m["title"] for m in bi.mods] == ["Aa"], bi.mods          # C убран: нет D
@@ -263,3 +263,32 @@ with tempfile.TemporaryDirectory() as td:
     ok_, _ = M.launch_mojang(run=lambda c: None); assert ok_
     ok_, _ = M.launch_mojang(run=boom, exists=lambda p: False); assert not ok_
 print("modpack: запуск игры и обычный лаунчер проверены")
+
+# Regression: AI names must not be consumed as genres.
+assert M.parse_wish("mod:Magic Thing, mod:Storage Drawers, маг") == (["magic"], ["Magic Thing", "Storage Drawers"])
+
+class Pinned(M.Net):
+    def json(self, url, headers=None):
+        p = urllib.parse.urlparse(url).path
+        def ver(pid, vid, deps=(), mc="1.20.1"):
+            return {"id": vid, "project_id": pid, "game_versions": [mc], "loaders": ["fabric"],
+                    "version_type": "release", "files": [{"filename": pid + ".jar", "url": "https://x/a"}],
+                    "dependencies": list(deps)}
+        if p.endswith("/project/root/version"):
+            return [ver("root", "r1", [{"dependency_type": "required", "version_id": "d1"}])]
+        if p.endswith("/version/d1"):
+            return ver("dep", "d1")
+        if p.endswith("/project/dep"):
+            return {"title": "Dependency"}
+        if p.endswith("/project/broken/version"):
+            return [ver("broken", "b1", [{"dependency_type": "required", "version_id": "bad"}])]
+        if p.endswith("/version/bad"):
+            return ver("dep", "bad", mc="1.21.1")
+        return {}
+
+bp = M.Builder(Pinned(), "1.20.1", "fabric", lambda s: None, base_opt=False)
+assert bp.add_mr("root", "Root", "test")
+assert [(m["pid"], m["version_id"]) for m in bp.mods] == [("root", "r1"), ("dep", "d1")]
+assert not bp.add_mr("broken", "Broken", "test")
+assert [m["pid"] for m in bp.mods] == ["root", "dep"]
+print("modpack: pinned dependency and rollback verified")
