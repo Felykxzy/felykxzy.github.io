@@ -23,7 +23,7 @@ from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
 from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QRadialGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
                            QShortcut, QDesktopServices, QPolygonF)
-from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtCore import QUrl, QFileSystemWatcher  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,  # noqa: E402
                                QGridLayout, QScrollArea, QLineEdit, QComboBox, QSpinBox, QCheckBox, QPlainTextEdit, QTabWidget,
                                QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QListWidget, QListWidgetItem,
@@ -723,7 +723,40 @@ class CatalogTab(QWidget):
     def add(self, it, b):
         try:
             if self.kind == "mod":
-                self.win.app.add_mod({"instance": self.name, "source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+                name, source, pid = self.name, self.src.currentText(), it["id"]
+                b.setEnabled(False)
+                b.setText(T("searching"))
+                def failed(e):
+                    try:
+                        b.setEnabled(True)
+                        b.setText(T("add"))
+                    except RuntimeError:
+                        pass
+                    self.win.toast(str(e), "err")
+                def choose(versions):
+                    try:
+                        b.setEnabled(True)
+                        b.setText(T("add"))
+                    except RuntimeError:
+                        return
+                    if self.name != name or self.src.currentText() != source:
+                        return
+                    if not versions:
+                        self.win.toast(T("nothing_found"), "err")
+                        return
+                    labels = ["%s · %s [%s]" % (v["name"], v["type"], v["id"]) for v in versions]
+                    label, accepted = QInputDialog.getItem(self, it.get("title", ""), "Version", labels, 0, False)
+                    if not accepted:
+                        return
+                    try:
+                        self.win.app.add_mod({"instance": name, "source": source, "id": pid, "title": it.get("title", ""),
+                                              "version_id": versions[labels.index(label)]["id"]})
+                        b.setEnabled(False)
+                        b.setText(T("adding"))
+                    except Exception as e:
+                        failed(e)
+                run_async(lambda: self.win.app.mod_versions(name, source, pid), choose, failed)
+                return
             else:
                 self.win.app.pack_add(self.name, self.kind, it["id"], it.get("title", ""))
                 self.added.add(it.get("title", "").lower())
@@ -1042,6 +1075,18 @@ class InstancePage(QWidget):
     # ---- данные
     def load(self, name, tab=0):
         self.name = name
+        if not hasattr(self, "mod_watcher"):
+            self.mod_watcher = QFileSystemWatcher(self)
+            self.mod_watch_timer = QTimer(self)
+            self.mod_watch_timer.setSingleShot(True)
+            self.mod_watch_timer.setInterval(400)
+            self.mod_watch_timer.timeout.connect(self.refresh)
+            self.mod_watcher.directoryChanged.connect(lambda _: self.mod_watch_timer.start())
+        for watched in self.mod_watcher.directories():
+            self.mod_watcher.removePath(watched)
+        directory = self.win.app.I.mods_dir(name)
+        if os.path.isdir(directory):
+            self.mod_watcher.addPath(directory)
         self.catalog.set_instance(name)
         self.shaders.set_instance(name)
         self.rpacks.set_instance(name)
@@ -1066,7 +1111,7 @@ class InstancePage(QWidget):
             return
         m = d["meta"]
         self.title.set_full(m["name"])
-        self.sub.setText("%s · Minecraft %s%s" % (loader_name(m["loader"]), m["mc"], (" · " + T("played", dur(d["played"]))) if d.get("played") else ""))
+        self.sub.setText("%s · Minecraft %s%s" % (loader_name(m["loader"]) + (" " + m["loader_version"] if m.get("loader_version") else ""), m["mc"], (" · " + T("played", dur(d["played"]))) if d.get("played") else ""))
         self.stop_b.setVisible(d["running"])
         cl = crash_lines(d.get("crash")) if d.get("crash") and not d["running"] else []
         self.crash_box.setVisible(bool(cl))
@@ -2435,6 +2480,8 @@ class MainWindow(QMainWindow):
         self.bar.setTextVisible(False)
         self.bar.hide()
         bl.addWidget(self.bar)
+        self.tasks_b = btn("Tasks (0)", "flat", self.open_tasks)
+        bl.addWidget(self.tasks_b)
         self.con_b = btn(T("console"), "flat", self.toggle_console)
         bl.addWidget(self.con_b)
         outer.addWidget(bottom)
@@ -2570,6 +2617,9 @@ class MainWindow(QMainWindow):
             self.status.set_full(l["text"])
             if l["kind"] in ("ok", "err"):
                 self.toast(l["text"], l["kind"])
+        tasks = e.get("tasks", [])
+        active = sum(t["status"] in ("queued", "running") for t in tasks)
+        self.tasks_b.setText("Tasks (%d)" % active)
         pr = e["prog"]
         if e["busy"]:
             self.bar.show()
@@ -2694,6 +2744,9 @@ class MainWindow(QMainWindow):
         run_async(UPD.check, ok)
 
     def do_update(self):
+        if self.app.busy or self.running:
+            self.toast("Заверши задачи и закрой Minecraft перед обновлением.", "err")
+            return
         info = self.upd_info
         if not info:
             return
@@ -2711,6 +2764,11 @@ class MainWindow(QMainWindow):
             return path
 
         def ok(path):
+            if self.app.busy or self.running:
+                self.upd_b.setEnabled(True)
+                self.upd_b2.setEnabled(True)
+                self.toast("Обновление скачано, но есть активные задачи. Повтори после завершения.", "err")
+                return
             UPD.run_installer(path)
             hard_exit(0)
 
@@ -2719,6 +2777,56 @@ class MainWindow(QMainWindow):
             self.upd_b2.setEnabled(True)
             self.toast(str(e), "err")
         run_async(work, ok, err)
+
+    def open_tasks(self):
+        d = QDialog(self)
+        d.setWindowTitle("Zexora — Tasks")
+        d.resize(760, 450)
+        v = QVBoxLayout(d)
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["Task", "Status", "Progress", "Cancel"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        v.addWidget(table)
+        def refresh():
+            tasks = self.app.events(0).get("tasks", [])
+            table.setRowCount(len(tasks))
+            for row, t in enumerate(tasks):
+                table.setItem(row, 0, QTableWidgetItem(t["label"]))
+                status = QTableWidgetItem(t["status"])
+                status.setToolTip(t.get("error", ""))
+                table.setItem(row, 1, status)
+                p = t["progress"]
+                bar = QProgressBar()
+                if t["status"] == "done":
+                    bar.setRange(0, 100)
+                    bar.setValue(100)
+                elif p["total"]:
+                    bar.setRange(0, p["total"])
+                    bar.setValue(p["done"])
+                elif t["status"] == "running":
+                    bar.setRange(0, 0)
+                else:
+                    bar.setRange(0, 100)
+                    bar.setValue(0)
+                table.setCellWidget(row, 2, bar)
+                cancel = btn(T("cancel"), "", lambda tid=t["id"]: self.guard(lambda: self.app.cancel_queued(tid)))
+                cancel.setEnabled(t["status"] == "queued")
+                table.setCellWidget(row, 3, cancel)
+        timer = QTimer(d)
+        timer.setInterval(700)
+        timer.timeout.connect(refresh)
+        refresh()
+        timer.start()
+        d.exec()
+        timer.stop()
+
+    def closeEvent(self, e):
+        if self.app.busy:
+            self.toast("Есть незавершённые задачи. Дождись завершения или отмени задачи в очереди.", "err")
+            e.ignore()
+            return
+        super().closeEvent(e)
 
     def toggle_console(self):
         self.console.setVisible(not self.console.isVisible())

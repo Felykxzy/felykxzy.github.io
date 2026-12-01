@@ -38,6 +38,11 @@ class App:
         self.lines = []
         self.prog = {"done": 0, "total": 0, "label": ""}
         self.busy = ""
+        self._job_seq = 0
+        self._pending = []
+        self._active = {}
+        self._history = []
+        self._job_local = threading.local()
         self.games = {}          # имя сборки -> процесс
         self.crash = {}          # имя сборки -> разбор последнего вылета
         self.stopped = set()
@@ -65,6 +70,9 @@ class App:
     def progress(self, done, total, label):
         with self.lock:
             self.prog = {"done": done, "total": total, "label": label}
+            item = self._active.get(getattr(self._job_local, "id", None))
+            if item:
+                item["progress"] = dict(self.prog)
 
     def touch(self):
         with self.lock:
@@ -73,33 +81,106 @@ class App:
     def events(self, since):
         with self.lock:
             return {"lines": [l for l in self.lines if l["id"] > since], "seq": self.seq, "rev": self.rev, "prog": self.prog,
-                    "busy": self.busy, "running": [n for n, p in self.games.items() if p.poll() is None]}
+                    "busy": self.busy, "running": [n for n, p in self.games.items() if p.poll() is None],
+                    "tasks": [self._task_view(t) for t in list(self._active.values()) + self._pending + self._history]}
 
     # ---- задачи
-    def job(self, label, fn, ok_text=None):
-        with self.lock:
-            if self.busy:
-                raise C.LauncherError("Подожди, сейчас идёт другая задача: %s" % self.busy)
-            self.busy = label
-            self.prog = {"done": 0, "total": 0, "label": label}
+    @staticmethod
+    def _task_view(t):
+        return {k: t[k] for k in ("id", "label", "status", "progress", "error")}
 
-        def run():
-            try:
-                r = fn()
-                msg = (ok_text(r) if callable(ok_text) else ok_text) if ok_text else None
+    def job(self, label, fn, ok_text=None, independent=False):
+        """Independent staging imports can overlap; shared-engine jobs are exclusive."""
+        with self.lock:
+            self._job_seq += 1
+            task = {"id": self._job_seq, "label": label, "fn": fn, "ok": ok_text,
+                    "independent": independent, "status": "queued",
+                    "progress": {"done": 0, "total": 0, "label": label}, "error": ""}
+            self._pending.append(task)
+            self._dispatch_jobs()
+            return {"ok": True, "task_id": task["id"]}
+
+    def _dispatch_jobs(self):
+        # Called under self.lock. Respect FIFO, including an exclusive job at the front.
+        while self._pending:
+            task = self._pending[0]
+            if self._active and (not task["independent"] or
+                                 any(not t["independent"] for t in self._active.values()) or
+                                 len(self._active) >= 3):
+                break
+            self._pending.pop(0)
+            task["status"] = "running"
+            self._active[task["id"]] = task
+            threading.Thread(target=self._run_job, args=(task,), daemon=True).start()
+        if self._active:
+            first = next(iter(self._active.values()))
+            self.busy = first["label"]
+            self.prog = dict(first["progress"])
+        elif self._pending:
+            self.busy = self._pending[0]["label"]
+        else:
+            self.busy = ""
+            self.prog = {"done": 0, "total": 0, "label": ""}
+
+    def _run_job(self, task):
+        self._job_local.id = task["id"]
+        try:
+            result = task["fn"]()
+            if task["ok"]:
+                msg = task["ok"](result) if callable(task["ok"]) else task["ok"]
                 if msg:
                     self.log(msg, "ok")
-            except C.LauncherError as e:
-                self.log(str(e), "err")
-            except Exception as e:  # noqa
-                self.log("Что-то пошло не так: %s" % e, "err")
-            finally:
-                with self.lock:
-                    self.busy = ""
-                    self.prog = {"done": 0, "total": 0, "label": ""}
-                self.touch()
-        threading.Thread(target=run, daemon=True).start()
-        return {"ok": True}
+            task["status"] = "done"
+        except Exception as e:
+            task["status"], task["error"] = "failed", str(e)
+            self.log(str(e), "err")
+        finally:
+            with self.lock:
+                self._active.pop(task["id"], None)
+                self._history.insert(0, self._task_view(task))
+                del self._history[25:]
+                self.rev += 1
+                self._dispatch_jobs()
+
+    def cancel_queued(self, task_id):
+        with self.lock:
+            for task in self._pending:
+                if task["id"] == task_id:
+                    self._pending.remove(task)
+                    task["status"] = "cancelled"
+                    self._history.insert(0, self._task_view(task))
+                    del self._history[25:]
+                    self._dispatch_jobs()
+                    return {"ok": True}
+        raise C.LauncherError("Задача уже запущена или завершена.")
+
+    def _ensure_mutable(self, name):
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        with self.lock:
+            own = getattr(self._job_local, "id", None)
+            if any(not t["independent"] and t["id"] != own for t in self._active.values()):
+                raise C.LauncherError("Другая задача меняет файлы. Дождись её завершения.")
+
+    def _staged_import(self, path, net):
+        """Install away from the visible instance directory; publish complete packs only."""
+        import tempfile
+        os.makedirs(self.I.dir, exist_ok=True)
+        def progress_log(msg):
+            self.log(msg)
+            m = __import__("re").search(r"Скачано файлов: (\d+) из (\d+)", str(msg))
+            if m:
+                self.progress(int(m.group(1)), int(m.group(2)), "Файлы сборки")
+        with tempfile.TemporaryDirectory(prefix=".zexora-stage-", dir=self.I.dir) as temp:
+            staged = C.Instances(temp)
+            name = K.import_pack(path, staged, net, progress_log)
+            with self.lock:
+                base, dest, n = name, name, 2
+                while os.path.exists(self.I.path(dest)):
+                    dest = "%s (%d)" % (base, n)
+                    n += 1
+                os.rename(staged.path(name), self.I.path(dest))
+            return dest
 
     # ---- состояние
     def meta(self, name):
@@ -203,6 +284,9 @@ class App:
             del g[:-600]
 
         def fn():
+            if self.running(name):
+                raise C.LauncherError("Эта сборка уже запущена.")
+            self.meta(name)
             auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
             self.L.workers = int(self.cfg.get("workers", 12) or 12)
             opts = dict(self.cfg)
@@ -274,6 +358,23 @@ class App:
         its, total = b.catalog_page(text, q.get("genre") or None, 30, off, None if text else "downloads")
         return {"items": its, "total": total}
 
+    def mod_versions(self, name, source, pid):
+        m = self.meta(name)
+        if not pid or not all(c.isalnum() or c in "-_" for c in pid):
+            raise C.LauncherError("Некорректный ID мода.")
+        net = self.net_factory()
+        if source == "CurseForge":
+            rows = net.cf("/mods/%s/files" % pid, gameVersion=m["mc"], modLoaderType=P.CF_LOADER[m["loader"]], pageSize=50).get("data", [])
+            return [{"id": str(v["id"]), "name": v.get("displayName") or v.get("fileName", "?"),
+                     "type": {1:"release", 2:"beta", 3:"alpha"}.get(v.get("releaseType"), "?")}
+                    for v in rows if v.get("downloadUrl")]
+        b = P.Builder(net, m["mc"], m["loader"], lambda _: None, base_opt=False)
+        q = urllib.parse.urlencode({"loaders": json.dumps(b.cats()), "game_versions": json.dumps([m["mc"]])})
+        rows = net.json(P.MR + "/project/" + pid + "/version?" + q)
+        return [{"id": v["id"], "name": v.get("version_number") or v.get("name", "?"), "type": v.get("version_type", "?")}
+                for v in rows if m["mc"] in v.get("game_versions", []) and set(b.cats()).intersection(v.get("loaders", []))
+                and any(f.get("filename", "").lower().endswith(".jar") for f in v.get("files", []))]
+
     def add_mod(self, a):
         name, src, mid = a.get("instance", ""), a.get("source", "Modrinth"), str(a.get("id", ""))
         item = self.cf_cache.get(mid) if src == "CurseForge" else {"id": mid, "title": a.get("title", mid)}
@@ -281,11 +382,13 @@ class App:
             raise C.LauncherError("Обнови поиск и попробуй снова.")
 
         def fn():
-            return ZL.add_one_mod(self.I, self.net_factory(), name, src, item, self.log)
+            self._ensure_mutable(name)
+            return ZL.add_one_mod(self.I, self.net_factory(), name, src, item, self.log, version_id=a.get("version_id"))
         self.meta(name)
         return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t))
 
     def remove_mod(self, name, fn):
+        self._ensure_mutable(name)
         self.I.remove_mod(name, fn)
         p = os.path.join(self.I.path(name), "mods-meta.json")
         try:
@@ -359,6 +462,7 @@ class App:
 
     # ---- выключатель модов, зависимости, смена версии
     def toggle_mod(self, name, fn, enabled):
+        self._ensure_mutable(name)
         self.meta(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
@@ -588,6 +692,7 @@ class App:
         return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
 
     def disable_incompatible(self, name):
+        self._ensure_mutable(name)
         self.meta(name)
         n = 0
         for fn in list(self.incompat.get(name, [])):
@@ -599,6 +704,7 @@ class App:
         return {"ok": True, "n": n}
 
     def change_version(self, name, mc, loader):
+        self._ensure_mutable(name)
         m = self.meta(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
@@ -679,13 +785,13 @@ class App:
             try:
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
-                return K.import_pack(tmp, self.I, net, self.log)
+                return self._staged_import(tmp, net)
             finally:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
-        return self.job("Скачиваю сборку", fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
@@ -733,8 +839,8 @@ class App:
     def import_pack(self, path):
         if not os.path.isfile(path):
             raise C.LauncherError("Файл не найден: %s" % path)
-        return self.job("Импортирую сборку", lambda: K.import_pack(path, self.I, self.net_factory(), self.log),
-                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Импорт: " + os.path.basename(path), lambda: self._staged_import(path, self.net_factory()),
+                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
 
     def export_pack(self, name, path, worlds=False):
         self.meta(name)
@@ -742,6 +848,7 @@ class App:
                         lambda p: "Готово: %s" % p)
 
     def smart_mem(self, name):
+        self._ensure_mutable(name)
         n = len(self.I.mods(name))
         v = X.suggest_mem(n, shaders=bool(X.list_packs(self.I.game_dir(name), "shader")))
         self.I.update(name, mem=v)
@@ -760,6 +867,7 @@ class App:
         return [{"name": s["name"], "ip": s["ip"]} for s in X.read_servers(os.path.join(self.I.game_dir(name), "servers.dat"))]
 
     def server_add(self, name, sname, ip):
+        self._ensure_mutable(name)
         self.meta(name)
         X.split_addr(ip)
         p = os.path.join(self.I.game_dir(name), "servers.dat")
@@ -771,6 +879,7 @@ class App:
         self.touch()
 
     def server_remove(self, name, ip):
+        self._ensure_mutable(name)
         self.meta(name)
         p = os.path.join(self.I.game_dir(name), "servers.dat")
         X.write_servers(p, [s for s in X.read_servers(p) if s["ip"] != ip])
@@ -790,6 +899,7 @@ class App:
                         lambda fn: "Добавлено: %s" % fn)
 
     def pack_remove(self, name, kind, fn):
+        self._ensure_mutable(name)
         self.meta(name)
         X.remove_pack(self.I.game_dir(name), kind, fn)
         self.touch()
@@ -826,6 +936,7 @@ class App:
 
     def rename_mem(self, a):
         name = a["name"]
+        self._ensure_mutable(name)
         self.meta(name)
         mem = max(1024, min(32768, int(a.get("mem", 4096))))
         self.I.update(name, mem=mem)
@@ -834,6 +945,7 @@ class App:
         self.touch()
 
     def delete(self, name):
+        self._ensure_mutable(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
         self.I.delete(name)

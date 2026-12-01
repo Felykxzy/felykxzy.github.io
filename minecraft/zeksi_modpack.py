@@ -330,17 +330,22 @@ class Builder:
                         modLoaderType=CF_LOADER[self.loader], sortField=2, sortOrder="desc", pageSize=limit)
         return r.get("data", [])
 
-    def add_cf(self, mod, why, depth=0):
+    def add_cf(self, mod, why, depth=0, file_id=None):
         title = mod.get("name", "?")
         key = "cf:%s" % mod["id"]
         if key in self.seen_ids or norm(title) in self.seen:
             return True
-        r = self.net.cf("/mods/%s/files" % mod["id"], gameVersion=self.mc, modLoaderType=CF_LOADER[self.loader], pageSize=10)
+        r = self.net.cf("/mods/%s/files" % mod["id"], gameVersion=self.mc, modLoaderType=CF_LOADER[self.loader], pageSize=50 if file_id else 10)
         files = r.get("data", [])
+        if file_id:
+            files = [f for f in files if str(f.get("id")) == str(file_id)]
         if not files:
             return False
         rel = [f for f in files if f.get("releaseType") == 1]
         f = (rel or files)[0]
+        filename = str(f.get("fileName", ""))
+        if not filename.lower().endswith(".jar") or "/" in filename or chr(92) in filename or os.path.basename(filename) != filename:
+            return False
         self.seen_ids.add(key)
         self.seen.add(norm(title))
         link = (mod.get("links") or {}).get("websiteUrl") or "https://www.curseforge.com/minecraft/mc-mods/" + mod.get("slug", "")
@@ -349,7 +354,7 @@ class Builder:
             self.log("  ! %s (CurseForge): скачай вручную" % title)
             return True
         sha1 = next((h["value"] for h in f.get("hashes", []) if h.get("algo") == 1), None)
-        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why, "pid": str(mod["id"])})
+        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why, "pid": str(mod["id"]), "version_id": str(f.get("id", ""))})
         self.log("  + %s (CurseForge)" % title)
         if depth < 3:
             for d in f.get("dependencies") or []:

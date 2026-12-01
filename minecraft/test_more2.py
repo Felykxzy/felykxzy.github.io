@@ -203,3 +203,27 @@ for output, expected in [('openjdk version "25.0.1"', 25), ('java version "1.8.0
     with patch("mc_core.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="", stderr=output)):
         assert C.java_major("java") == expected
 print("Java major version parser verified")
+
+# Independent downloads overlap, exclusive jobs wait, queued work can be cancelled.
+import threading
+with tempfile.TemporaryDirectory() as td:
+    app = Z.App(root=td)
+    ready1, ready2, release = threading.Event(), threading.Event(), threading.Event()
+    order = []
+    def hold(ready):
+        ready.set()
+        assert release.wait(10)
+    app.job("pack 1", lambda: hold(ready1), independent=True)
+    app.job("pack 2", lambda: hold(ready2), independent=True)
+    assert ready1.wait(3) and ready2.wait(3)
+    exclusive = app.job("exclusive", lambda: order.append("exclusive"))
+    queued = app.job("cancel me", lambda: order.append("cancelled"), independent=True)
+    assert not order
+    app.cancel_queued(queued["task_id"])
+    release.set()
+    wait_idle(app)
+    assert order == ["exclusive"], order
+    tasks = app.events(0)["tasks"]
+    assert any(t["id"] == exclusive["task_id"] and t["status"] == "done" for t in tasks)
+    assert any(t["id"] == queued["task_id"] and t["status"] == "cancelled" for t in tasks)
+print("Task queue: parallel independent jobs, exclusive barrier, queued cancellation")

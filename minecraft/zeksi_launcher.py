@@ -68,12 +68,12 @@ def record_meta(I, name, mods):
     except Exception:
         d = {}
     for m in mods:
-        d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", "")}
+        d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", ""), "version_id": m.get("version_id")}
     with open(p, "w", encoding="utf-8") as f:
         _j.dump(d, f, ensure_ascii=False, indent=1)
 
 
-def add_one_mod(I, net, name, source, item, log):
+def add_one_mod(I, net, name, source, item, log, version_id=None):
     meta = next((i for i in I.list() if i["name"] == name), None)
     if not meta:
         raise C.LauncherError("Выбери сборку на вкладке «Игры».")
@@ -81,9 +81,9 @@ def add_one_mod(I, net, name, source, item, log):
         raise C.LauncherError("В чистой игре без загрузчика моды не работают. Создай сборку с Fabric.")
     b = P.Builder(net, meta["mc"], meta["loader"], log, base_opt=False)
     if source == "CurseForge":
-        ok = b.add_cf(item, "ты выбрал")
+        ok = b.add_cf(item, "ты выбрал", file_id=version_id)
     else:
-        ok = b.add_mr(item["id"], item["title"], "ты выбрал")
+        ok = b.add_mr(item["id"], item["title"], "ты выбрал", version_id=version_id)
     if not ok or not b.mods:
         if b.manual:
             raise C.LauncherError("Автор запретил скачивание программами. Ссылка: %s" % b.manual[0]["link"])
@@ -106,8 +106,14 @@ def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_
             log("ИИ подбирает моды…")
             wish, note = P.ai_pick(net, P.clean_key(ai_key), ai_model or "openai/gpt-4o-mini", wish, mc, loader, 12 if not size else min(30, size // 4 + 8))
             log("ИИ: %s" % (note or wish))
-        b = P.Builder(net, mc, loader, log, per, target=size, base_opt=base)
-        b.build(wish)
+        b = P.Builder(net, mc, loader, log, per, target=0 if ai_key else size, base_opt=base)
+        # AI names are a curated list, not permission to fill the pack with unrelated mods.
+        if ai_key:
+            _, names = P.parse_wish(wish)
+            for mod_name in names:
+                b.add_by_name(mod_name, "предложено ИИ")
+        else:
+            b.build(wish)
         if b.mods:
             _, _, report = b.install_to(I.game_dir(real))
             bad = {t for t, _ in b.bad}
