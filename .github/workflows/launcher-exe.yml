@@ -116,6 +116,25 @@ jobs:
           name: torchlight-${{ runner.os }}
           path: out/*
 
+  dev-release:
+    needs: [build]
+    if: github.ref == 'refs/heads/torchlight-dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: torchlight-setup
+          path: out
+      - name: Publish Windows test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="torchlight-dev-${GITHUB_SHA:0:12}"
+          gh release create "$tag" out/Torchlight-Setup.exe --target "$GITHUB_SHA" --prerelease --title "Torchlight test ${GITHUB_SHA:0:12}" --notes "Experimental Windows build from torchlight-dev. Existing stable release is unchanged."
+
   release:
     needs: [build, unix]
     if: github.ref == 'refs/heads/main'
