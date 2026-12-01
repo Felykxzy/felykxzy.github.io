@@ -32,7 +32,7 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     o = opts or {}
     if meta["loader"] == "fabric":
         import mc_extras as X
-        issues = X.fabric_preflight(I.mods_dir(name), I.mods(name), minecraft=meta["mc"])
+        issues = X.fabric_preflight(I.mods_dir(name), I.mods(name), minecraft=meta["mc"], loader_version=meta.get("loader_version"))
         hard = [i for i in issues if i["kind"] != "conflicts"]
         if hard:
             raise C.LauncherError("Исправь несовместимые моды перед запуском: " + "; ".join(
@@ -117,7 +117,7 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
         if mm.get("src") != source or str(mm.get("pid")) != pid:
             raise C.LauncherError("Источник выбранного мода не совпадает.")
     old_enabled = I.mods(name)
-    baseline = X.fabric_preflight(md, old_enabled, minecraft=instance["mc"]) if instance["loader"] == "fabric" else []
+    baseline = X.fabric_preflight(md, old_enabled, minecraft=instance["mc"], loader_version=instance.get("loader_version")) if instance["loader"] == "fabric" else []
     def signatures(issues):
         return {(i["kind"], i["mod"], i["target"], i["required"]) for i in issues if i["kind"] != "conflicts"}
     with tempfile.TemporaryDirectory(prefix=".mod-stage-", dir=I.path(name)) as stage:
@@ -165,17 +165,19 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
             if dest.endswith(".jar"):
                 shutil.copy2(os.path.join(target, fn), os.path.join(proposed, dest))
         if instance["loader"] == "fabric":
-            after = X.fabric_preflight(proposed, os.listdir(proposed), minecraft=instance["mc"])
+            after = X.fabric_preflight(proposed, os.listdir(proposed), minecraft=instance["mc"], loader_version=instance.get("loader_version"))
             introduced = signatures(after) - signatures(baseline)
             if introduced:
                 raise C.LauncherError("Установка создаёт новые конфликты: " +
                                       "; ".join("%s → %s (%s)" % (m, t, r) for _, m, t, r in sorted(introduced)))
-        backup = tempfile.mkdtemp(prefix="mods-", dir=os.path.join(I.path(name), "backups")) if os.path.isdir(os.path.join(I.path(name), "backups")) else None
-        if backup is None:
-            os.makedirs(os.path.join(I.path(name), "backups"), exist_ok=True)
-            backup = tempfile.mkdtemp(prefix="mods-", dir=os.path.join(I.path(name), "backups"))
+        backup_root = os.path.join(I.path(name), "mod-backups")
+        os.makedirs(backup_root, exist_ok=True)
+        backup = tempfile.mkdtemp(prefix="mods-", dir=backup_root)
         moved, installed = [], []
         try:
+            if remove:
+                with open(os.path.join(backup, "mods-meta.json"), "w", encoding="utf-8") as f:
+                    json.dump(oldmeta, f, ensure_ascii=False, indent=2)
             for fn in sorted(remove):
                 os.replace(os.path.join(md, fn), os.path.join(backup, fn))
                 moved.append(fn)

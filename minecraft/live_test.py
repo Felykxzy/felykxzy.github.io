@@ -73,7 +73,9 @@ def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\
     if not seen_m:
         crash = app.crash.get(name)
         raise RuntimeError("не дошла до загрузки игры. Хвост журнала: %s. Разбор: %s" % (tail, crash))
-    return "дошла до загрузки" + (", экран открылся" if seen_r else ", но до экрана не дошла (на виртуальной видеокарте это бывает)") + ("" if alive else ", ПРОЦЕСС УЖЕ ЗАКРЫЛСЯ")
+    if not seen_r or not alive:
+        raise RuntimeError("Не подтверждена инициализация графики или игра завершилась: " + tail)
+    return "Подтверждены маркеры загрузки и графики; процесс был активен до остановки (не проверка главного меню)"
 
 
 def step(title, fn):
@@ -229,4 +231,4 @@ with open(os.path.join(OUT, "report.md"), "w", encoding="utf-8") as f:
     for t, s, d, sec in rows:
         f.write("| %s | %s | %.1f | %s |\n" % (t, s, sec / 60.0, d.replace("|", "/").replace("\n", " ")[:900]))
 note(open(os.path.join(OUT, "report.md"), encoding="utf-8").read())
-sys.exit(0)
+sys.exit(1 if any(status != "ok" for _, status, _, _ in rows) else 0)

@@ -267,5 +267,59 @@ with tempfile.TemporaryDirectory() as td:
     assert not os.path.exists(os.path.join(md,"new.jar"))
     ZL.install_mod_transaction(I,n,builder(mod_bytes("2")),I.list()[0],"Modrinth","example-project","old.jar")
     assert I.mods(n) == ["new.jar","other.jar"]
-    assert any(os.path.isfile(os.path.join(I.path(n),"backups",d,"old.jar")) for d in os.listdir(os.path.join(I.path(n),"backups")))
+    backup_root = os.path.join(I.path(n), "mod-backups")
+    copies = [d for d in os.listdir(backup_root) if os.path.isfile(os.path.join(backup_root, d, "old.jar"))]
+    assert copies
+    with open(os.path.join(backup_root, copies[0], "old.jar"), "rb") as f:
+        assert f.read() == old
+    with open(os.path.join(backup_root, copies[0], "mods-meta.json"), encoding="utf-8") as f:
+        assert json.load(f)["old.jar"]["version_id"] == "one"
+    assert not os.path.isdir(os.path.join(I.path(n), "backups"))
 print("Java selection and transactional mod replacement verified")
+
+# Invalid third-party metadata must not crash the list or preflight.
+with tempfile.TemporaryDirectory() as td:
+    bad_meta = [{"id": ["x"], "version": "1"}, {"id": "x", "version": "1", "jars": 4},
+                {"id": "x", "version": "1", "provides": 4}, {"id": "x", "version": "1", "depends": 4}]
+    for i, metadata in enumerate(bad_meta):
+        fn = "bad%d.jar" % i
+        with open(os.path.join(td, fn), "wb") as f:
+            f.write(jar({"fabric.mod.json": json.dumps(metadata)}))
+    with open(os.path.join(td, "broken.jar"), "wb") as f:
+        f.write(b"invalid zip")
+    files = sorted(os.listdir(td))
+    assert len(X.mod_graph(td, files)) == 5
+    issues = X.fabric_preflight(td, files)
+    assert {i["file"] for i in issues if i["kind"] == "invalid"} == set(files), issues
+    with open(os.path.join(td, "loader.jar"), "wb") as f:
+        f.write(jar({"fabric.mod.json": json.dumps({"id":"loader_test", "version":"1", "depends":{"fabricloader":">=0.17.0"}})}))
+    assert any(i["target"] == "fabricloader" and i["kind"] == "version" for i in X.fabric_preflight(td,["loader.jar"],loader_version="0.16.10"))
+    assert not X.fabric_preflight(td,["loader.jar"],loader_version="0.17.0")
+print("Malformed metadata and pinned Fabric Loader checks verified")
+
+# Stress the engine using 150 synthetic JARs, each with a real metadata dependency.
+with tempfile.TemporaryDirectory() as td:
+    import mc_packs as K
+    files, blobs = [], {}
+    for i in range(150):
+        data = fabric("mod%03d" % i, ["mod%03d" % (i-1)] if i else [])
+        fn = "mod%03d.jar" % i
+        url = "https://x/" + fn
+        blobs[url] = data
+        files.append({"path":"mods/"+fn,"downloads":[url],"hashes":{"sha1":hashlib.sha1(data).hexdigest()},"fileSize":len(data)})
+    pack = os.path.join(td,"stress.mrpack")
+    with zipfile.ZipFile(pack,"w") as z:
+        z.writestr("modrinth.index.json",json.dumps({"name":"Stress","dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.10"},"files":files}))
+    app = Z.App(root=os.path.join(td,"root"), net_factory=lambda:Net({},blobs))
+    for _ in range(3):
+        app.import_pack(pack)
+    wait_idle(app)
+    assert len(app.I.list()) == 3
+    for m in app.I.list():
+        assert m["loader_version"] == "0.16.10"
+        assert len(app.I.mods(m["name"])) == 150
+        assert not app.preflight(m["name"])
+        assert not app.missing_deps(m["name"])
+    assert all(t["status"] == "done" for t in app.events(0)["tasks"])
+    assert not any(n.startswith(".zexora-stage-") for n in os.listdir(app.I.dir))
+print("Stress: 3 concurrent imports of 150 synthetic mods each, 450 files, zero missing dependencies")

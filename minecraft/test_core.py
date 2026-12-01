@@ -197,7 +197,7 @@ print("ядро лаунчера: всё проверено")
 
 # ---- логика окна лаунчера (zeksi_launcher) ----
 import zeksi_launcher as ZL, zeksi_modpack as P
-MODB = zipb({"fabric.mod.json": "{}"})
+MODB = zipb({"fabric.mod.json": json.dumps({"schemaVersion":1,"id":"sodium","version":"1"})})
 class FakeNet(P.Net):
     def json(self, url, headers=None):
         p = url
@@ -243,3 +243,15 @@ with tempfile.TemporaryDirectory() as td:
         def refresh(self, r): assert r == "R"; return {"type": "microsoft", "name": "Old", "uuid": "u", "token": "NEW", "refresh": "R2", "expires": 9999999999}
     assert ZL.refresh_account(A, Au())["token"] == "NEW"
 print("лаунчер: игры, моды и вход проверены")
+
+# Invalid version metadata must not create paths outside the instance or versions folder.
+with tempfile.TemporaryDirectory() as td:
+    I = C.Instances(os.path.join(td, "instances"))
+    for version in ("../bad", "C:/bad", "..", "bad\\escape", ""):
+        try:
+            I.create("bad", version)
+            assert False, version
+        except C.LauncherError:
+            pass
+    assert not I.list()
+print("Version path validation verified")

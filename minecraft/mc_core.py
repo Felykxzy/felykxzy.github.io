@@ -472,6 +472,8 @@ class Launcher:
         return [v["id"] for v in m["versions"] if v["type"] == "release" or (snapshots and v["type"] == "snapshot")]
 
     def vanilla_json(self, mc):
+        if not isinstance(mc, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", mc):
+            raise LauncherError("Некорректная версия Minecraft.")
         p = os.path.join(self.versions_dir, mc, mc + ".json")
         if os.path.isfile(p):
             try:
@@ -959,6 +961,12 @@ class Instances:
         return out
 
     def create(self, name, mc, loader="fabric", mem=4096, loader_version=None):
+        if not isinstance(mc, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", mc):
+            raise LauncherError("Некорректная версия Minecraft.")
+        if loader and loader not in LOADERS + ("vanilla",):
+            raise LauncherError("Неизвестный загрузчик.")
+        if loader_version and (not isinstance(loader_version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", loader_version)):
+            raise LauncherError("Некорректная версия загрузчика.")
         name = safe_name(name)
         base, n = name, 2
         while os.path.exists(self.path(name)):
@@ -982,7 +990,7 @@ class Instances:
         while os.path.exists(self.path(dst_name)):
             dst_name = "%s (%d)" % (base, n)
             n += 1
-        shutil.copytree(src, self.path(dst_name), ignore=shutil.ignore_patterns("backups"))
+        shutil.copytree(src, self.path(dst_name), ignore=shutil.ignore_patterns("backups", "mod-backups", "mods-backup-*"))
         self.update(dst_name, created=int(time.time()), played=0, last_played=0)
         return dst_name
 

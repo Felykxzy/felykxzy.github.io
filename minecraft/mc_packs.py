@@ -6,6 +6,9 @@ import os
 import re
 import time
 import zipfile
+import shutil
+import threading
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import mc_core as C
@@ -18,12 +21,24 @@ DEP_KEY = {"fabric": "fabric-loader", "quilt": "quilt-loader", "forge": "forge",
 
 
 def safe_path(base, rel):
-    rel = rel.replace("\\", "/").lstrip("/")
-    base = os.path.normpath(base)
-    dest = os.path.normpath(os.path.join(base, *rel.split("/")))
-    if rel == "" or dest == base or not dest.startswith(base + os.sep) or ".." in rel.split("/"):
+    # Apply Windows restrictions on every platform so imported packs remain portable.
+    if not isinstance(rel, str):
+        raise C.LauncherError("В файле сборки опасный путь.")
+    rel = rel.replace(chr(92), "/")
+    parts = rel.split("/")
+    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+    if any(not part or part in (".", "..") or part.endswith((".", " ")) or
+           any(ord(ch) < 32 or ch in ':*?"<>|' for ch in part) or
+           part.split(".", 1)[0].upper() in reserved for part in parts):
         raise C.LauncherError("В файле сборки опасный путь: %s. Такую сборку открывать не буду." % rel)
-    return dest
+    base = os.path.realpath(base)
+    dest = os.path.realpath(os.path.join(base, *parts))
+    try:
+        if os.path.commonpath([base, dest]) == base and dest != base:
+            return dest
+    except ValueError:
+        pass
+    raise C.LauncherError("В файле сборки опасный путь: %s" % rel)
 
 
 def extract_dir(z, prefix, dest, skip_ext=()):
@@ -38,7 +53,7 @@ def extract_dir(z, prefix, dest, skip_ext=()):
         out = safe_path(dest, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with z.open(info) as s, open(out, "wb") as d:
-            d.write(s.read())
+            shutil.copyfileobj(s, d, length=1024 * 1024)
         n += 1
     return n
 
@@ -66,21 +81,30 @@ def _fetch_many(net, jobs, log, workers=8):
     """jobs: [(path, loader_fn)] -> ничего не возвращает, пишет файлы. Ошибки собираются."""
     errs = []
     done = [0]
+    lock = threading.Lock()
+    destinations = [os.path.normcase(os.path.abspath(p)).casefold() for p, _ in jobs]
+    if len(destinations) != len(set(destinations)):
+        raise C.LauncherError("В сборке повторяются пути файлов.")
 
     def one(j):
         path, fn = j
         try:
             data = fn()
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = path + ".part"
-            with open(tmp, "wb") as f:
-                f.write(data)
-            os.replace(tmp, path)
+            fd, tmp = tempfile.mkstemp(prefix=".pack-", suffix=".part", dir=os.path.dirname(path))
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
         except Exception as e:  # noqa
             errs.append("%s: %s" % (os.path.basename(path), e))
-        done[0] += 1
-        if done[0] % 10 == 0 or done[0] == len(jobs):
-            log("Скачано файлов: %d из %d" % (done[0], len(jobs)))
+        with lock:
+            done[0] += 1
+            if done[0] % 10 == 0 or done[0] == len(jobs):
+                log("Скачано файлов: %d из %d" % (done[0], len(jobs)))
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, jobs))
     return errs
@@ -122,7 +146,9 @@ def _imp_mr(z, I, net, log, path):
         dest = safe_path(gd, f["path"])
         urls = f.get("downloads") or []
         if not urls:
-            continue
+            if (f.get("env") or {}).get("client") == "optional":
+                continue
+            raise C.LauncherError("В сборке нет ссылки на обязательный файл: " + f["path"])
         h = f.get("hashes") or {}
         chk = {"filename": os.path.basename(dest), "sha1": h.get("sha1"), "sha512": h.get("sha512"), "size": f.get("fileSize")}
 
@@ -193,8 +219,10 @@ def _imp_cf(z, I, net, log, path):
             if not ok:
                 raise C.LauncherError(why)
             return data
-        jobs.append((os.path.join(gd, "mods", fn_), fn))
-        metas.append({"filename": fn_, "title": _title(fn_), "src": "CurseForge", "pid": str(pid)})
+        if fn_ != os.path.basename(fn_) or "/" in fn_ or chr(92) in fn_:
+            raise C.LauncherError("В CurseForge получено опасное имя файла.")
+        jobs.append((safe_path(os.path.join(gd, "mods"), fn_), fn))
+        metas.append({"filename": fn_, "title": _title(fn_), "src": "CurseForge", "pid": str(pid), "version_id": str(fid)})
     errs = _fetch_many(net, jobs, log)
     extract_dir(z, (mf.get("overrides") or "overrides").rstrip("/") + "/", gd)
     bad = {e.split(":")[0] for e in errs}

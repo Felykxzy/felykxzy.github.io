@@ -588,7 +588,16 @@ def read_mod(path):
         key = (path, st.st_mtime_ns, st.st_size)
         if key not in _MOD_CACHE:
             with zipfile.ZipFile(path) as z:
-                _MOD_CACHE[key] = read_mod_archive(z)
+                info = read_mod_archive(z)
+                if info and (not isinstance(info.get("id"), str) or
+                             not all(isinstance(v, str) for v in info.get("provides", [])) or
+                             not all(isinstance(v, str) for v in info.get("deps", [])) or
+                             not isinstance(info.get("name"), str)):
+                    info = None
+                # A bounded cache avoids accumulating every old version of every mod.
+                if len(_MOD_CACHE) >= 4096:
+                    _MOD_CACHE.clear()
+                _MOD_CACHE[key] = info
         return _MOD_CACHE[key]
     except Exception:
         return None
@@ -661,24 +670,47 @@ def fabric_version_matches(version, predicate):
     return False if False in results else None if not results or None in results else True
 
 
-def fabric_manifests(mods_dir, files):
+def fabric_manifests(mods_dir, files, errors=None):
     """Read client-visible Fabric metadata, including bounded declared nested JARs."""
     import zipfile
     result = []
     budget = [128 * 1024 * 1024, 512]
+    def invalid(owner, reason):
+        if errors is not None:
+            errors.append({"kind": "invalid", "mod": owner, "target": "fabric.mod.json",
+                           "required": reason, "file": owner})
+
     def visit(z, owner, depth):
-        if depth > 8 or budget[1] <= 0:
+        if depth > 8:
             return
         try:
-            if z.getinfo("fabric.mod.json").file_size > 1024 * 1024:
+            metadata = z.getinfo("fabric.mod.json")
+        except KeyError:
+            return  # Some bundled libraries intentionally have no Fabric metadata.
+        try:
+            if metadata.file_size > 1024 * 1024:
+                invalid(owner, "Метаданные превышают допустимый размер")
                 return
-            j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
-            if not isinstance(j, dict) or not j.get("id") or j.get("environment") == "server":
+            j = json.loads(z.read(metadata).decode("utf-8-sig"))
+            if not isinstance(j, dict) or not isinstance(j.get("id"), str) or not j["id"]:
+                raise ValueError("Некорректный ID мода")
+            if not isinstance(j.get("version"), str) or not j["version"]:
+                raise ValueError("Некорректная версия мода")
+            if j.get("environment") == "server":
                 return
+            for key in ("provides", "jars"):
+                if key in j and not isinstance(j[key], list):
+                    raise ValueError("Некорректное поле " + key)
+            if not all(isinstance(v, str) for v in j.get("provides", [])):
+                raise ValueError("Некорректные ID в provides")
+            for key in ("depends", "breaks", "conflicts"):
+                if key in j and not isinstance(j[key], dict):
+                    raise ValueError("Некорректное поле " + key)
             result.append((owner, depth, j))
-            for entry in j.get("jars") or []:
+            for entry in j.get("jars", []):
                 path = entry.get("file") if isinstance(entry, dict) else entry
                 if not isinstance(path, str):
+                    invalid(owner, "Некорректный путь вложенного JAR")
                     continue
                 try:
                     size = z.getinfo(path).file_size
@@ -688,28 +720,28 @@ def fabric_manifests(mods_dir, files):
                     budget[1] -= 1
                     with zipfile.ZipFile(io.BytesIO(z.read(path))) as child:
                         visit(child, owner, depth + 1)
-                except (KeyError, OSError, ValueError, zipfile.BadZipFile):
-                    continue
-        except (KeyError, OSError, ValueError, zipfile.BadZipFile):
-            return
+                except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+                    invalid(owner, "Не читается вложенный JAR: " + path)
+        except (KeyError, OSError, ValueError, TypeError, RuntimeError, zipfile.BadZipFile) as e:
+            invalid(owner, str(e))
     for fn in files:
         try:
             with zipfile.ZipFile(os.path.join(mods_dir, fn)) as z:
                 visit(z, fn, 0)
         except (OSError, zipfile.BadZipFile):
-            continue
+            invalid(fn, "JAR не открывается")
     return result
 
 
-def fabric_preflight(mods_dir, files, java_version=None, minecraft=None):
+def fabric_preflight(mods_dir, files, java_version=None, minecraft=None, loader_version=None):
     """Report definite metadata conflicts; unknown predicates are not guessed."""
-    manifests = fabric_manifests(mods_dir, files)
+    issues = []
+    manifests = fabric_manifests(mods_dir, files, errors=issues)
     by_id = {}
     for fn, depth, j in manifests:
         aliases = [x for x in (j.get("provides") or []) if isinstance(x, str)]
         for mid in [j["id"]] + aliases:
             by_id.setdefault(mid, []).append((fn, depth, j))
-    issues = []
     for mid, entries in by_id.items():
         roots = [(fn, j) for fn, depth, j in entries if depth == 0 and j["id"] == mid]
         if len(roots) > 1:
@@ -722,8 +754,8 @@ def fabric_preflight(mods_dir, files, java_version=None, minecraft=None):
                 continue
             for dep, pred in rules.items():
                 candidates = by_id.get(dep, [])
-                if dep in ("java", "minecraft"):
-                    version = java_version if dep == "java" else minecraft
+                if dep in ("java", "minecraft", "fabricloader", "fabric-loader"):
+                    version = java_version if dep == "java" else minecraft if dep == "minecraft" else loader_version
                     if version is None:
                         continue
                     candidates = [("", 0, {"version": str(version)})]

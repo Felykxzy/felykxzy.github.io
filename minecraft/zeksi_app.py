@@ -236,10 +236,17 @@ class App:
             base = fn[:-9] if off else fn
             mm = meta.get(base, {})
             g = graph.get(fn, {})
-            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "pid": mm.get("pid", ""), "version_id": mm.get("version_id"), "size": os.path.getsize(os.path.join(md, fn)),
+            try:
+                size = os.path.getsize(os.path.join(md, fn))
+            except FileNotFoundError:
+                # File watcher may observe an in-progress rename/replacement.
+                continue
+            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "pid": mm.get("pid", ""), "version_id": mm.get("version_id"), "size": size,
                          "enabled": not off, "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
         bdir = os.path.join(self.I.path(name), "backups")
-        backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
+        # Legacy mod-backup directories may still exist here; never show them as worlds.
+        backups = sorted((f for f in os.listdir(bdir) if f.lower().endswith(".zip")
+                          and os.path.isfile(os.path.join(bdir, f))), reverse=True) if os.path.isdir(bdir) else []
         return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name), "incompat": self.incompat.get(name, []),
                 "log": self.gamelog.get(name, [])[-300:], "running": self.running(name),
                 "played": int(m.get("played", 0)), "crash": self.crash.get(name), "servers": self._safe_servers(name),
@@ -267,8 +274,7 @@ class App:
             issues = self.preflight(n)
             hard = [i for i in issues if i["kind"] != "conflicts"]
             if hard:
-                self.log("Сборка «%s» сохранена, но обнаружено проблем: %d. Исправь их перед запуском." % (n, len(hard)), "err")
-                return None
+                raise C.LauncherError("Сборка «%s» сохранена, но обнаружено проблем: %d. Исправь их перед запуском." % (n, len(hard)))
             return n
         return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» создана. Проверка в реальной игре ещё не выполнена." % n if n else None)
 
@@ -276,7 +282,7 @@ class App:
         m = self.meta(name)
         if m["loader"] != "fabric":
             return []
-        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name), minecraft=m["mc"])
+        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name), minecraft=m["mc"], loader_version=m.get("loader_version"))
 
     def play(self, name, join=None):
         if self.running(name):
@@ -524,14 +530,16 @@ class App:
         dest = os.path.join(self.I.mods_dir(name), os.path.basename(path))
         if os.path.exists(dest):
             raise C.LauncherError("Файл с таким именем уже существует.")
+        created = False
         try:
             with zipfile.ZipFile(path) as jar:
                 if jar.testzip() is not None:
                     raise C.LauncherError("JAR повреждён.")
             with open(path, "rb") as src, open(dest, "xb") as out:
+                created = True
                 shutil.copyfileobj(src, out)
         except Exception:
-            if os.path.isfile(dest):
+            if created and os.path.isfile(dest):
                 os.remove(dest)
             raise
         self.touch()

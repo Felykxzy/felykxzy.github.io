@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mc_core as C, zeksi_app as Z, zeksi_modpack as P
 
 BIN = io.BytesIO()
-with zipfile.ZipFile(BIN, "w") as z: z.writestr("fabric.mod.json", "{}")
+with zipfile.ZipFile(BIN, "w") as z: z.writestr("fabric.mod.json", json.dumps({"schemaVersion":1,"id":"sodium","version":"1"}))
 MODB = BIN.getvalue()
 import hashlib
 SHA = hashlib.sha1(MODB).hexdigest()

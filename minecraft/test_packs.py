@@ -93,3 +93,42 @@ with tempfile.TemporaryDirectory() as td:
     n4 = K.import_pack(out, I, Net(), log)
     assert n4.startswith("Мр Пак") and os.path.isfile(os.path.join(I.game_dir(n4), "mods", "sodium-0.5.jar"))
 print("импорт и экспорт сборок: Modrinth, CurseForge, Prism, защита от вредных архивов проверены")
+
+# Cross-platform archive path safety, duplicate download destinations, mandatory URLs.
+with tempfile.TemporaryDirectory() as td:
+    for rel in ("../escape.jar", "/absolute.jar", "C:/escape.jar", "mods/CON.jar", "mods/x.jar:stream", "mods/../x.jar", "mods/a.jar."):
+        try:
+            K.safe_path(td, rel)
+            assert False, rel
+        except C.LauncherError:
+            pass
+    assert K.safe_path(td, "mods/good.jar") == os.path.join(td, "mods", "good.jar")
+    p = os.path.join(td, "x.jar")
+    try:
+        K._fetch_many(Net(), [(p, lambda: MOD), (p, lambda: MODB)], log)
+        assert False
+    except C.LauncherError:
+        assert not os.path.exists(p)
+    import zeksi_app as Z
+    app = Z.App(root=os.path.join(td, "launcher"))
+    path = os.path.join(td, "broken.mrpack")
+    with open(path, "wb") as f:
+        f.write(zipb({"modrinth.index.json": json.dumps({"name":"broken", "dependencies":{"minecraft":"1.21.1"}, "files":[{"path":"mods/x.jar", "downloads":[]}]})}))
+    try:
+        app._staged_import(path, Net())
+        assert False
+    except C.LauncherError:
+        assert not app.I.list()
+        assert not os.listdir(app.I.dir)
+    # A malicious filename from a provider must not escape the staged instance.
+    class BadName(Net):
+        def cf(self, path):
+            return {"data":{"downloadUrl":"http://cf/m.jar","fileName":"../../escape.jar"}}
+    with open(path, "wb") as f:
+        f.write(zipb({"manifest.json":json.dumps({"name":"unsafe","minecraft":{"version":"1.21.1"},"files":[{"projectID":1,"fileID":2}]})}))
+    try:
+        app._staged_import(path,BadName())
+        assert False
+    except C.LauncherError:
+        assert not os.listdir(app.I.dir)
+print("Archive safety and failed staging cleanup verified")
