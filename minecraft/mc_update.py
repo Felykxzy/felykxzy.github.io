@@ -33,6 +33,14 @@ def asset_suffix():
 
 def check(fetch=None, build=None, suffix=None):
     """Новая версия есть -> {"build","url","name","size","auto"}; иначе None. Без сети тоже None."""
+    # Experimental builds must not auto-downgrade to the stable release.
+    if build is None:
+        try:
+            import build_info
+            if getattr(build_info, "BUILD_BRANCH", "") == "torchlight-dev":
+                return None
+        except ImportError:
+            pass
     build = current_build() if build is None else build
     if not build:
         return None              # запуск из исходников: сравнивать не с чем
