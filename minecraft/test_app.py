@@ -11,7 +11,7 @@ import hashlib
 SHA = hashlib.sha1(MODB).hexdigest()
 class FakeNet(P.Net):
     def json(self, url, headers=None):
-        F = lambda n: [{"primary": True, "filename": n + ".jar", "url": "http://m/" + n, "hashes": {"sha1": SHA}, "size": len(MODB)}]
+        F = lambda n: [{"primary": True, "filename": n + ".jar", "url": "https://m/" + n, "hashes": {"sha1": SHA}, "size": len(MODB)}]
         if "/search" in url: return {"hits": [{"project_id": "P1", "title": "Sodium", "downloads": 5, "description": "fast", "icon_url": ""}], "total_hits": 1}
         if "/project/P1/version" in url: return [{"version_type": "release", "files": F("sodium-NEW" if getattr(self, "new", False) else "sodium"), "dependencies": []}]
         return {}
