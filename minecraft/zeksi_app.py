@@ -384,23 +384,48 @@ class App:
         if not todo:
             raise C.LauncherError("Всё нужное уже стоит.")
 
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+
         def fn():
-            found, lost = 0, []
+            found = 0
+            aliases = {"mix in extras": "MixinExtras", "mixinextras": "MixinExtras",
+                       "xaerolib": "XaeroLib", "lambdynlights_api": "LambDynamicLights",
+                       "yumi_mc_core": "Yumi Minecraft Libraries", "c2me-base": "C2ME"}
             for dep in todo:
+                if dep not in self.missing_deps(name):
+                    continue
                 b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
                 try:
                     ok = b.add_mr(dep, dep, "нужен другому моду")
-                except Exception:
-                    ok = False
-                if not ok or not b.mods:
-                    lost.append(dep)
-                    continue
-                b.install_to(self.I.game_dir(name))
-                if not b.bad:
-                    ZL.record_meta(self.I, name, b.mods)
-                    found += 1
+                    if not ok:
+                        ok = b.resolve_mr_name(aliases.get(dep, dep.replace("_", "-")), "нужен другому моду")
+                    if not ok or not b.mods:
+                        continue
+                    # Verify the actual Minecraft mod ID before installing a search result.
+                    import io
+                    supplied = set()
+                    for mod in b.mods:
+                        data, err = b._fetch(mod)
+                        if data is None:
+                            raise RuntimeError(err)
+                        with zipfile.ZipFile(io.BytesIO(data)) as jar:
+                            info = X.read_mod_archive(jar)
+                        if info:
+                            supplied.update([info["id"]] + info["provides"])
+                    if dep not in supplied:
+                        self.log("  ! %s: найденный проект не содержит нужный ID" % dep)
+                        continue
+                    b.install_to(self.I.game_dir(name))
+                    if not b.bad:
+                        ZL.record_meta(self.I, name, b.mods)
+                        if dep not in self.missing_deps(name):
+                            found += 1
+                except Exception as e:
+                    self.log("  ! %s: %s" % (dep, e))
+            lost = self.missing_deps(name)
             if lost:
-                self.log("Не нашёл на Modrinth: %s. Поищи вручную." % ", ".join(lost), "err")
+                self.log("Не удалось подтвердить или установить зависимости: %s. Проверь версию игры и загрузчик." % ", ".join(lost), "err")
             return found
         return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
 
