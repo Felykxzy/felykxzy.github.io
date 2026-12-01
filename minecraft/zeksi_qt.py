@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Torchlight — настоящее окно Windows на Qt (PySide6), как у Prism.
+"""Zexora — настоящее окно Windows на Qt (PySide6), как у Prism.
 Внутри тот же движок (zeksi_app.App), что и раньше: сборки, моды, игра, аккаунты."""
 import json
 import os
@@ -606,7 +606,7 @@ class ResultRow(QFrame):
                 self._set(icon_cache[url])
             else:
                 def load():
-                    req = urllib.request.Request(url, headers={"User-Agent": "Torchlight"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Zexora"})
                     return urllib.request.urlopen(req, timeout=8).read()
 
                 def ok(data):
@@ -1765,8 +1765,8 @@ class SettingsDialog(QDialog):
             build_id = str(build_info.BUILD_ID)
         except ImportError:
             branch, build_date, build_id = "local", "unknown", ""
-        version = "1.1.0-dev" if branch == "torchlight-dev" else C.LAUNCHER_VERSION
-        v.addWidget(lab("Torchlight  " + version, "h2"))
+        version = "1.2.0-dev" if branch == "torchlight-dev" else C.LAUNCHER_VERSION
+        v.addWidget(lab("Zexora  " + version, "h2"))
         details = "Branch: %s\nBuild: %s\nBuilt (UTC): %s" % (branch, build_id[:12] or "local", build_date)
         info = lab(details, "muted", True)
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2029,7 +2029,7 @@ class Scene(QWidget):
     """Фон «Витрины»: обложка выбранной сборки на всё окно и тёмная подложка под текстом."""
     def __init__(self):
         super().__init__()
-        self.name = "Torchlight"
+        self.name = "Zexora"
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -2177,7 +2177,7 @@ class ShowcasePage(QWidget):
 
     def render(self):
         m = self.current()
-        self.scene.name = m["name"] if m else "Torchlight"
+        self.scene.name = m["name"] if m else "Zexora"
         self.scene.update()
         if m:
             latest = max(self.insts, key=lambda x: x.get("last", 0))
@@ -2329,7 +2329,7 @@ class MainWindow(QMainWindow):
         self.st = {"instances": [], "accounts": [], "settings": {}}
         self.seq, self.rev, self.running, self.cur = 0, -1, set(), ""
         self.hidden_for_game = False
-        self.setWindowTitle("Torchlight")
+        self.setWindowTitle("Zexora")
         self.setAcceptDrops(True)
         self.setWindowIcon(app_icon())
         self.resize(1240, 800)
@@ -2373,7 +2373,7 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(cube_pixmap(34))
         logo.addWidget(ic)
-        nm = lab("Torchlight", "h2")
+        nm = lab("Zexora", "h2")
         logo.addWidget(nm)
         logo.addStretch(1)
         sv.addLayout(logo)
@@ -2461,7 +2461,7 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(cube_pixmap(30))
         h.addWidget(ic)
-        h.addWidget(lab("Torchlight", "h2"))
+        h.addWidget(lab("Zexora", "h2"))
         h.addSpacing(18)
         self.nav2 = {}
         for key, text, fn in (("library", T("library"), self.go_library), ("catalog", T("tab_catalog"), self.go_catalog), ("packs", T("nav_packs"), self.go_packs),
@@ -2773,7 +2773,7 @@ def make_app(root=None):
 def start_qt(argv):
     global BUS
     qa = QApplication.instance() or QApplication(argv)
-    qa.setApplicationName("Torchlight")
+    qa.setApplicationName("Zexora")
     qa.setWindowIcon(app_icon())
     BUS = Bus()
     return qa
