@@ -582,6 +582,8 @@ class Accounts:
 class Launcher:
     def __init__(self, root=None, fetch=None, log=print, progress=None, workers=12, retry_wait=1.0):
         self.root = root or default_root()
+        self._stream_downloads = fetch is None
+        self._download_locks = [threading.Lock() for _ in range(64)]
         self.fetch = fetch or (lambda url: http_get(url, cancel=self.check_cancel))
         self.log = log
         self.progress = progress or (lambda done, total, label: None)
@@ -644,12 +646,107 @@ class Launcher:
             raise LauncherError("Некорректная контрольная сумма Maven: " + url)
         return match.group(1).lower()
 
+    def _download_verified_stream(self, url, path, sha1, size):
+        """Resume only content with a known digest; never publish an incomplete file."""
+        check_url(url)
+        expected = int(size) if size else None
+        digest = str(sha1).lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", digest):
+            raise LauncherError("Некорректная контрольная сумма")
+        key = hashlib.sha256(json.dumps([url, os.path.abspath(path), digest, expected]).encode()).hexdigest()
+        cache = os.path.join(self.root, "download-cache")
+        os.makedirs(cache, exist_ok=True)
+        part = safe_join(cache, key + ".part")
+        lock = self._download_locks[int(key[:8], 16) % len(self._download_locks)]
+        with lock:
+            if self._ok(path, digest, size):
+                return False
+            last = None
+            for attempt in range(3):
+                self.check_cancel()
+                try:
+                    if os.path.islink(part):
+                        raise LauncherError("Небезопасный временный файл загрузки")
+                    offset = os.path.getsize(part) if os.path.isfile(part) else 0
+                    if self._ok(part, digest, size) and (expected is None or offset == expected):
+                        os.replace(part, path)
+                        return True
+                    if expected is not None and offset >= expected:
+                        os.remove(part)
+                        offset = 0
+                    headers = {"User-Agent": UA, "Accept-Encoding": "identity"}
+                    if offset:
+                        headers["Range"] = "bytes=%d-" % offset
+                    req = urllib.request.Request(url, headers=headers)
+                    try:
+                        response = urllib.request.build_opener(_HttpsOnly).open(req, timeout=30)
+                    except urllib.error.HTTPError as e:
+                        if e.code == 416 and offset:
+                            os.remove(part)
+                        raise
+                    with response as resp:
+                        status = resp.getcode()
+                        length = resp.headers.get("Content-Length")
+                        length = int(length) if length and length.isdigit() else None
+                        if status == 206:
+                            m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", ""))
+                            if not offset or not m:
+                                raise LauncherError("Некорректный ответ Range")
+                            start, end, total = map(int, m.groups())
+                            if start != offset or end != total - 1 or (expected is not None and total != expected) or (length is not None and length != end - start + 1):
+                                os.remove(part)
+                                raise LauncherError("Некорректный диапазон загрузки")
+                            target = total
+                        elif status == 200:
+                            offset = 0
+                            target = expected if expected is not None else length
+                            if expected is not None and length is not None and length != expected:
+                                raise LauncherError("Размер ответа не совпадает")
+                        else:
+                            raise LauncherError("Неожиданный HTTP-статус: %s" % status)
+                        deadline = time.monotonic() + 600
+                        with open(part, "ab" if offset else "wb") as f:
+                            written = offset
+                            while True:
+                                self.check_cancel()
+                                if time.monotonic() > deadline:
+                                    raise urllib.error.URLError("Истекло время загрузки")
+                                chunk = resp.read1(256 * 1024)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                if target is not None and written > target:
+                                    raise LauncherError("Ответ превышает ожидаемый размер")
+                                f.write(chunk)
+                            f.flush()
+                            os.fsync(f.fileno())
+                        if target is not None and written != target:
+                            raise urllib.error.URLError("Неполная загрузка")
+                    self.check_cancel()
+                    if not self._ok(part, digest, size) or (expected is not None and os.path.getsize(part) != expected):
+                        os.remove(part)
+                        raise LauncherError("Контрольная сумма не совпала")
+                    os.replace(part, path)
+                    return True
+                except DownloadCancelled:
+                    raise
+                except (OSError, ValueError, LauncherError) as e:
+                    last = e
+                    if attempt < 2:
+                        if self.cancel_event is not None:
+                            self.cancel_event.wait(self.retry_wait * (attempt + 1))
+                        else:
+                            time.sleep(self.retry_wait * (attempt + 1))
+            raise LauncherError("Не скачалось: %s (%s)" % (url, last))
+
     def download(self, url, path, sha1=None, size=None):
         """Скачивает файл с проверкой. Целый файл не трогает. True если скачивали."""
         self.check_cancel()
         if self._ok(path, sha1, size):
             return False
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if self._stream_downloads and sha1:
+            return self._download_verified_stream(url, path, sha1, size)
         err = ""
         for attempt in range(3):
             data = self.get(url)
