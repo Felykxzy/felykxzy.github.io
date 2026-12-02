@@ -31,7 +31,13 @@ class App:
     def __init__(self, root=None, net_factory=None, launcher_fetch=None, popen=None):
         self.root = root or C.default_root()
         os.makedirs(self.root, exist_ok=True)
-        self.cfg = P.load_cfg()
+        self.cfg_path = os.path.join(self.root, "settings.json")
+        if not root and not C.is_prerelease() and not os.path.isfile(self.cfg_path):
+            self.cfg = P.load_cfg()
+            if self.cfg:
+                P.save_cfg(self.cfg, self.cfg_path)
+        else:
+            self.cfg = P.load_cfg(self.cfg_path)
         self.lock = threading.RLock()
         self.seq = 0
         self.rev = 0
@@ -269,7 +275,7 @@ class App:
             n, rep = ZL.new_instance(self.I, self.net_factory(), name, mcv, loader, a.get("wish", ""), size, bool(a.get("base", True)),
                                      self.log, key, self.cfg.get("ai_model", ""))
             self.cfg.update(mc=mcv, loader=loader)
-            P.save_cfg(self.cfg)
+            P.save_cfg(self.cfg, self.cfg_path)
             self.I.update(n, mem=X.suggest_mem(len(self.I.mods(n))))
             issues = self.preflight(n)
             hard = [i for i in issues if i["kind"] != "conflicts"]
@@ -999,7 +1005,7 @@ class App:
         for k in ("fullscreen", "hide_on_play", "show_console", "update_check", "discord_presence", "animated_background"):
             if k in a:
                 self.cfg[k] = bool(a[k])
-        P.save_cfg(self.cfg)
+        P.save_cfg(self.cfg, self.cfg_path)
         self.touch()
 
 

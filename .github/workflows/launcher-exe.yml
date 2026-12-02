@@ -1,8 +1,11 @@
-name: Torchlight — установщик для Windows
+name: Zexora — сборка и проверки
 on:
   push:
     paths: ["minecraft/zeksi_launcher.py","minecraft/zeksi_app.py","minecraft/make_icon.py","minecraft/launcher-ui/**","minecraft/zeksi_qt.py","minecraft/zeksi_i18n.py","minecraft/test_i18n.py","minecraft/test_app.py","minecraft/mc_core.py","minecraft/zeksi_modpack.py","minecraft/test_core.py","minecraft/mc_packs.py","minecraft/mc_extras.py","minecraft/mc_discord.py","minecraft/test_packs.py","minecraft/test_extras.py","minecraft/test_app2.py","minecraft/mc_update.py","minecraft/test_update.py","minecraft/test_modpack.py","minecraft/test_more.py","minecraft/test_more2.py","launcher-installer/**",".github/workflows/launcher-exe.yml"]
   workflow_dispatch:
+concurrency:
+  group: zexora-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
@@ -58,7 +61,9 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           if (-not (Test-Path $iscc)) { Write-Host "::error title=inno::Inno Setup не найден"; exit 1 }
-          & $iscc launcher-installer\zeksi.iss 2>&1 | Tee-Object -FilePath inno.log
+          $defines = @()
+          if ($env:GITHUB_REF_NAME -eq "torchlight-dev") { $defines += "/DPreviewBuild" }
+          & $iscc @defines launcher-installer\zeksi.iss 2>&1 | Tee-Object -FilePath inno.log
           if ($LASTEXITCODE -ne 0) { $t = (Get-Content inno.log -Tail 12) -join "|"; Write-Host "::error title=inno::$t"; exit 1 }
           Get-ChildItem installer-out
       - uses: actions/upload-artifact@v4
@@ -72,8 +77,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       PYTHONUTF8: "1"
     defaults:
@@ -125,15 +129,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: torchlight-setup
           path: out
-      - name: Publish Windows test release
+          merge-multiple: true
+      - name: Publish verified release candidate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          cd out
+          for f in Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz; do test -s "$f"; done
+          sha256sum Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz > SHA256SUMS.txt
           tag="torchlight-dev-${GITHUB_SHA:0:12}"
-          gh release create "$tag" out/Torchlight-Setup.exe --target "$GITHUB_SHA" --prerelease --title "Torchlight test ${GITHUB_SHA:0:12}" --notes "Experimental Windows build from torchlight-dev. Existing stable release is unchanged."
+          gh release create "$tag" Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --latest=false --title "Zexora 2.0.0 RC1 · ${GITHUB_SHA:0:12}" --notes "Release candidate, not stable. Windows/macOS/Linux automated tests and packaged-app smoke tests passed. Preview uses separate application data; import a copy of your pack for testing. Real Minecraft gameplay and independent audit are required before stable release. build: $GITHUB_SHA"
 
   release:
     needs: [build, unix]

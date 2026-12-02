@@ -914,20 +914,29 @@ def detect_instance(folder):
     return mods, mc, loader
 
 
-def load_cfg():
+def load_cfg(path=None):
     try:
-        with io.open(CONFIG, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        with io.open(path or CONFIG, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
         return {}
 
 
-def save_cfg(d):
+def save_cfg(d, path=None):
+    import tempfile
+    dest = os.path.abspath(path or CONFIG)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", dir=os.path.dirname(dest))
     try:
-        with io.open(CONFIG, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-    except Exception:
-        pass
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 # ---------- окно ----------

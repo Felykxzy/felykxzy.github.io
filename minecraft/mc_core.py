@@ -50,7 +50,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "2.0.0-dev"
+LAUNCHER_VERSION = "2.0.0-rc.1"
 NO_WINDOW = 0x08000000
 
 
@@ -76,10 +76,24 @@ def os_arch():
     return "x86"
 
 
+def is_prerelease():
+    try:
+        import build_info
+        return getattr(build_info, "BUILD_BRANCH", "") == "torchlight-dev"
+    except ImportError:
+        return False
+
+
 def default_root():
     if os.environ.get("ZEKSI_ROOT"):
         return os.environ["ZEKSI_ROOT"]
     home = os.path.expanduser("~")
+    if is_prerelease():
+        if os_name() == "windows":
+            return os.path.join(os.environ.get("APPDATA", home), "Zexora-Preview")
+        if os_name() == "osx":
+            return os.path.join(home, "Library", "Application Support", "Zexora-Preview")
+        return os.path.join(home, ".zexora-preview")
     if os_name() == "windows":
         base = os.environ.get("APPDATA", home)
         new, old = os.path.join(base, "Torchlight"), os.path.join(base, "ZeksiLauncher")
