@@ -935,6 +935,17 @@ class App:
         return self.job("Устанавливаю Java", lambda: self.L.install_java_component(component),
                         lambda p: "Java проверена: " + p, cancellable=True)
 
+    def import_preview(self):
+        if C.is_prerelease():
+            raise C.LauncherError("Импорт Preview доступен только в стабильной версии.")
+        if self.busy or any(p.poll() is None for p in list(self.games.values())):
+            raise C.LauncherError("Закрой Minecraft и дождись окончания задач.")
+        def fn():
+            if any(p.poll() is None for p in list(self.games.values())):
+                raise C.LauncherError("Закрой Minecraft.")
+            return C.copy_preview_instances(self.I.dir)
+        return self.job("Импорт сборок Preview", fn, lambda names: "Импортировано сборок Preview: %d" % len(names))
+
     # ---- импорт и экспорт
     def import_pack(self, path):
         if not os.path.isfile(path):

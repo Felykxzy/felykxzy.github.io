@@ -87,3 +87,38 @@ with zipfile.ZipFile(bomb) as z:
     try: K.extract_dir(z, "overrides/", os.path.join(td, "out")); assert 0
     except C.LauncherError: pass
 print("аудит: пути, адреса, вход, сборки, копии и архивы проверены")
+
+# Preview migration: retain both worlds and settings; never overwrite stable files.
+with tempfile.TemporaryDirectory() as root:
+    preview = os.path.join(root, "preview")
+    src = C.Instances(os.path.join(preview, "instances"))
+    dst = C.Instances(os.path.join(root, "stable", "instances"))
+    os.makedirs(src.dir)
+    os.makedirs(dst.dir)
+    name = src.create("Demo", "1.21.1", "fabric")
+    same = dst.create("Demo", "1.20.1", "vanilla")
+    src.update(name, played=42)
+    for inst, n, content in ((src,name,b"preview"), (dst,same,b"stable")):
+        world = os.path.join(inst.game_dir(n),"saves","World")
+        os.makedirs(world)
+        with open(os.path.join(world,"level.dat"),"wb") as f:
+            f.write(content)
+    copied = C.copy_preview_instances(dst.dir, preview)
+    assert copied == ["Demo (Preview 2)"], copied
+    for inst,n,content in ((src,name,b"preview"),(dst,same,b"stable"),(dst,copied[0],b"preview")):
+        with open(os.path.join(inst.game_dir(n),"saves","World","level.dat"),"rb") as f:
+            assert f.read()==content
+    assert next(m for m in dst.list() if m["name"]==copied[0])["played"]==42
+    assert C.copy_preview_instances(dst.dir,preview)==[]
+print("Preview migration preserves both original and existing stable worlds")
+
+import zeksi_modpack as P
+for handler in (C._HttpsOnly(), P.SecureRedirect()):
+    req = __import__("urllib.request", fromlist=["Request"]).Request("https://example.org", headers={"Authorization":"test"})
+    for url in ("http://example.org/file","https://other.example.org/file"):
+        try:
+            handler.redirect_request(req,None,302,"Found",{},url)
+            assert False
+        except __import__("urllib.error",fromlist=["URLError"]).URLError:
+            pass
+print("HTTPS downgrade and cross-origin credential redirects rejected")

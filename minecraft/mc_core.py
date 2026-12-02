@@ -115,6 +115,62 @@ def default_root():
     return move_old_root(old, new)
 
 
+def preview_instance_names(root=None):
+    src = os.path.join(root or preview_root(), "instances")
+    if not os.path.isdir(src):
+        return []
+    return sorted(n for n in os.listdir(src) if not n.startswith((".dup-", ".trash-", ".zexora-stage-")) and
+                  not os.path.islink(os.path.join(src, n)) and
+                  os.path.isfile(os.path.join(src, n, "instance.json")))
+
+
+def copy_preview_instances(destination, source=None):
+    """Copy closed Preview instances; never replace or remove existing data."""
+    source = source or preview_root()
+    srcdir = os.path.realpath(os.path.join(source, "instances"))
+    dst = os.path.realpath(destination)
+    if srcdir == dst:
+        raise LauncherError("Нельзя импортировать сборки в ту же папку.")
+    try:
+        if os.path.commonpath([srcdir, dst]) in (srcdir, dst):
+            raise LauncherError("Папки сборок пересекаются.")
+    except ValueError:
+        pass  # separate drives
+    os.makedirs(dst, exist_ok=True)
+    result = []
+    def linked(p):
+        return os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)
+    for n in preview_instance_names(source):
+        origin = os.path.join(srcdir, n)
+        marker = hashlib.sha256(os.path.normcase(origin).encode("utf-8")).hexdigest()
+        if any(m.get("preview_import") == marker for m in Instances(dst).list()):
+            continue
+        if linked(origin):
+            raise LauncherError("Сборка содержит ссылку: " + n)
+        for folder, dirs, files in os.walk(origin, followlinks=False):
+            if any(linked(os.path.join(folder, x)) for x in dirs + files):
+                raise LauncherError("Сборка содержит ссылку: " + n)
+        with tempfile.TemporaryDirectory(prefix=".preview-import-", dir=dst) as stage:
+            staged = os.path.join(stage, "instance")
+            shutil.copytree(origin, staged, ignore=shutil.ignore_patterns(".mod-stage-*", ".restore-*", "session.lock"))
+            ip = os.path.join(staged, "instance.json")
+            with open(ip, encoding="utf-8") as f:
+                meta = json.load(f)
+            if not isinstance(meta, dict) or not meta.get("mc") or meta.get("loader") not in LOADERS + ("vanilla",):
+                raise LauncherError("Некорректная сборка Preview: " + n)
+            meta["preview_import"] = marker
+            _write_json_atomic(ip, meta)
+            base = safe_name(n)
+            with _INST_LOCK:
+                name, i = base, 2
+                while os.path.lexists(os.path.join(dst, name)):
+                    name = "%s (Preview %d)" % (base, i)
+                    i += 1
+                os.rename(staged, os.path.join(dst, name))
+            result.append(name)
+    return result
+
+
 def move_old_root(old, new):
     """Старая папка данных переезжает в новую одним переименованием. Если не вышло, живём в старой: ничего не теряется."""
     if os.path.isdir(new) or not os.path.isdir(old):

@@ -1916,9 +1916,16 @@ class SettingsDialog(QDialog):
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(info)
         v.addWidget(lab(T("about_text"), "muted", True))
+        if not C.is_prerelease() and C.preview_instance_names():
+            v.addWidget(btn(T("import_preview"), "", self.import_preview), 0, Qt.AlignmentFlag.AlignLeft)
+            v.addWidget(lab(T("import_preview_hint"), "muted", True))
         v.addWidget(btn("github.com/Felykxzy/felykxzy.github.io", "flat",
                         lambda: QDesktopServices.openUrl(QUrl("https://github.com/Felykxzy/felykxzy.github.io"))), 0, Qt.AlignmentFlag.AlignLeft)
         return w
+
+    def import_preview(self):
+        if self.win.ask(T("import_preview_confirm"), T("import_preview")):
+            self.win.guard(self.win.app.import_preview)
 
     def apply(self):
         d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "layout": self.layout_c.currentData(), "hide_on_play": self.hide_play.isChecked(),
