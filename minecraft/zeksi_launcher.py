@@ -186,9 +186,18 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
                 shutil.copy2(os.path.join(target, fn), os.path.join(proposed, dest))
         if required_dep:
             supplied = set()
+            existing_ids = set()
+            for fn in old_enabled:
+                info = X.read_mod(os.path.join(md, fn))
+                if info and info["id"]:
+                    existing_ids.add(info["id"])
             for fn in newfiles:
                 info = X.read_mod(os.path.join(target, fn))
                 if info:
+                    if info["id"] and info["id"] in existing_ids:
+                        raise C.LauncherError("Исправление создаёт дубликат мода: " + info["id"])
+                    if info["id"]:
+                        existing_ids.add(info["id"])
                     supplied.update([info["id"]] + info["provides"])
             if required_dep not in supplied:
                 raise C.LauncherError("Скачанный мод не содержит зависимость: " + required_dep)

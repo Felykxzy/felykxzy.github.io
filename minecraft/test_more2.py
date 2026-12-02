@@ -356,3 +356,17 @@ with tempfile.TemporaryDirectory() as td:
         except C.LauncherError as e:
             assert "Java 21" in str(e)
 print("Java fallback selects the required major")
+
+# Preview settings must not modify another installation or legacy configuration.
+with tempfile.TemporaryDirectory() as td:
+    a = Z.App(root=os.path.join(td, "stable"))
+    b = Z.App(root=os.path.join(td, "preview"))
+    a.settings({"mem":6144, "theme":"light"})
+    b.settings({"mem":8192, "theme":"dark"})
+    assert Z.App(root=a.root).cfg["mem"] == 6144
+    assert Z.App(root=b.root).cfg["mem"] == 8192
+    assert a.cfg_path != b.cfg_path
+    assert os.path.isfile(a.cfg_path) and os.path.isfile(b.cfg_path)
+    with patch.object(C,"is_prerelease",return_value=True), patch.dict(os.environ,{"ZEKSI_ROOT":""}):
+        assert "preview" in C.default_root().lower()
+print("Settings and preview application data isolated")

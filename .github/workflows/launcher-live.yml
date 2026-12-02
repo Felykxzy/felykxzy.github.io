@@ -1,5 +1,12 @@
 name: Torchlight — живая проверка игры
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [torchlight-dev]
+    paths: ["minecraft/live_test.py", "minecraft/mc_core.py", "minecraft/zeksi_launcher.py", "minecraft/zeksi_app.py", "minecraft/zeksi_modpack.py", "minecraft/mc_extras.py", "minecraft/mc_packs.py", ".github/workflows/launcher-live.yml"]
+concurrency:
+  group: zexora-live-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   live:
     runs-on: ubuntu-latest
@@ -25,6 +32,7 @@ jobs:
           sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2 || true
       - name: Живой запуск
         run: |
+          set -o pipefail
           mkdir -p live-report
           xvfb-run -a -s "-screen 0 1280x720x24" python minecraft/live_test.py 2>&1 | tee live-report/run.txt
       - name: Отчёт проверки (без публикации или push)
