@@ -111,8 +111,13 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
 class Net:
     """Все обращения в интернет здесь (в тестах подменяется)."""
 
-    def __init__(self, cf_key=""):
+    def __init__(self, cf_key="", cancel=None):
         self.cf_key = cf_key.strip()
+        self._cancel = cancel
+
+    def check_cancel(self):
+        if getattr(self, "_cancel", None) is not None:
+            self._cancel()
 
     def _open(self, url, headers=None):
         if not str(url).lower().startswith("https://"):
@@ -120,10 +125,22 @@ class Net:
         h = {"User-Agent": UA}
         h.update(headers or {})
         for attempt in range(4):
+            self.check_cancel()
             try:
-                with urllib.request.build_opener(SecureRedirect).open(urllib.request.Request(url, headers=h), timeout=60) as resp:
-                    data = resp.read()
+                with urllib.request.build_opener(SecureRedirect).open(urllib.request.Request(url, headers=h), timeout=30) as resp:
+                    chunks = []
+                    deadline = time.monotonic() + 600
+                    while True:
+                        self.check_cancel()
+                        if time.monotonic() > deadline:
+                            raise urllib.error.URLError("Истекло время загрузки")
+                        chunk = resp.read1(256 * 1024)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    data = b"".join(chunks)
                     cl = resp.headers.get("Content-Length")
+                self.check_cancel()
                 if cl and cl.isdigit() and len(data) != int(cl):
                     raise urllib.error.URLError("скачалось %d из %d байт" % (len(data), int(cl)))
                 return data
@@ -528,12 +545,14 @@ class Builder:
         """Скачивает мод и проверяет. До 3 попыток. Возвращает (данные, "") или (None, причина)."""
         err = ""
         for attempt in range(3):
+            getattr(self.net, "check_cancel", lambda: None)()
             try:
                 data = self.net.bytes(m["url"])
                 ok, err = check_bytes(data, m)
                 if ok:
                     return data, ""
             except Exception as e:
+                getattr(self.net, "check_cancel", lambda: None)()
                 err = str(e)
             if attempt < 2:
                 self.log("  повтор (%s)" % err)
