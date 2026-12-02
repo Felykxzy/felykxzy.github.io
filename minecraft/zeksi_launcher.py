@@ -238,8 +238,17 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
             tempmeta = os.path.join(stage, "mods-meta.json")
             with open(tempmeta, "w", encoding="utf-8") as f:
                 json.dump(updated, f, ensure_ascii=False, indent=2)
+            if moved:
+                with open(os.path.join(backup, "transaction.json"), "w", encoding="utf-8") as f:
+                    json.dump({"before": oldmeta, "after": updated,
+                               "removed": {fn: C.sha1_file(os.path.join(backup, fn)) for fn in moved},
+                               "installed": {fn: C.sha1_file(os.path.join(md, fn)) for fn in installed}},
+                              f, ensure_ascii=False, indent=2)
             os.replace(tempmeta, mp)
         except Exception:
+            journal = os.path.join(backup, "transaction.json")
+            if os.path.isfile(journal):
+                os.remove(journal)
             for fn in installed:
                 os.remove(os.path.join(md, fn))
             for fn in moved:
@@ -247,6 +256,74 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
             raise
         if not moved:
             os.rmdir(backup)
+
+
+def mod_restore_points(I, name):
+    root = os.path.join(I.path(name), "mod-backups")
+    if not os.path.isdir(root):
+        return []
+    return sorted((n for n in os.listdir(root) if n.startswith("mods-") and
+                   os.path.isfile(os.path.join(root, n, "transaction.json"))),
+                  key=lambda n: os.path.getmtime(os.path.join(root, n, "transaction.json")), reverse=True)
+
+
+def restore_mod_transaction(I, name, point):
+    """Undo a recorded replacement only if the current files still match it."""
+    import json, tempfile, shutil
+    from mc_packs import safe_path
+    if point not in mod_restore_points(I, name):
+        raise C.LauncherError("Точка восстановления не найдена.")
+    root = os.path.join(I.path(name), "mod-backups")
+    backup = safe_path(root, point)
+    md = I.mods_dir(name)
+    mp = os.path.join(I.path(name), "mods-meta.json")
+    journal = os.path.join(backup, "transaction.json")
+    with open(journal, encoding="utf-8") as f:
+        t = json.load(f)
+    with open(mp, encoding="utf-8") as f:
+        if json.load(f) != t["after"]:
+            raise C.LauncherError("После обновления список модов изменился. Сначала откати более поздние изменения.")
+    def verify(base, files):
+        for fn, digest in files.items():
+            if os.path.basename(fn) != fn or chr(92) in fn or not fn.lower().endswith((".jar", ".jar.disabled")):
+                raise C.LauncherError("Некорректное имя в точке восстановления.")
+            p = safe_path(base, fn)
+            if not os.path.isfile(p) or C.sha1_file(p) != digest:
+                raise C.LauncherError("Файл изменён или отсутствует: " + fn)
+    verify(md, t["installed"])
+    verify(backup, t["removed"])
+    for fn in t["removed"]:
+        if os.path.exists(safe_path(md, fn)) and fn not in t["installed"]:
+            raise C.LauncherError("Существующий файл нельзя заменить: " + fn)
+    # Preserve the newer files for manual recovery, never delete them outright.
+    undo = tempfile.mkdtemp(prefix="before-undo-", dir=root)
+    moved, restored = [], []
+    try:
+        for fn in t["installed"]:
+            os.replace(safe_path(md, fn), safe_path(undo, fn))
+            moved.append(fn)
+        for fn in t["removed"]:
+            shutil.copy2(safe_path(backup, fn), safe_path(md, fn))
+            restored.append(fn)
+        with open(os.path.join(undo, "mods-meta.json"), "w", encoding="utf-8") as f:
+            json.dump(t["after"], f, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(prefix=".restore-meta-", dir=I.path(name))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(t["before"], f, ensure_ascii=False, indent=2)
+            os.replace(tmp, mp)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    except Exception:
+        for fn in restored:
+            os.remove(safe_path(md, fn))
+        for fn in moved:
+            os.replace(safe_path(undo, fn), safe_path(md, fn))
+        raise
+    # The changed metadata/hashes also prevent reapplying this point if rename fails.
+    os.replace(journal, os.path.join(backup, "restored.json"))
+    return undo
 
 
 def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_model="", per=3):

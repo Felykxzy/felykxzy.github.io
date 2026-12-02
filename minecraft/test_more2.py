@@ -461,3 +461,24 @@ with tempfile.TemporaryDirectory() as td:
     assert app.events(0)["tasks"][0]["status"]=="cancelled"
     assert app.L.cancel_event is None
 print("Cooperative cancellation verified")
+
+# Undo a replacement only while its recorded metadata and files match.
+with tempfile.TemporaryDirectory() as td:
+    import zeksi_launcher as ZL
+    app=Z.App(root=td)
+    n=app.I.create("Undo","1.21.1","fabric")
+    md=app.I.mods_dir(n)
+    old=fabric("demo")
+    new=jar({"fabric.mod.json":json.dumps({"id":"demo","version":"2"})})
+    with open(os.path.join(md,"old.jar"),"wb") as f: f.write(old)
+    with open(os.path.join(app.I.path(n),"mods-meta.json"),"w",encoding="utf-8") as f:
+        json.dump({"old.jar":{"src":"Modrinth","pid":"demo","title":"Demo"}},f)
+    b=P.Builder(Net({"/project/demo/version":[ver("new.jar",new)]},{"https://x/new.jar":new}),"1.21.1","fabric",base_opt=False)
+    assert b.add_mr("demo","Demo","update")
+    ZL.install_mod_transaction(app.I,n,b,app.meta(n),"Modrinth","demo","old.jar")
+    point=ZL.mod_restore_points(app.I,n)[0]
+    assert app.I.mods(n)==["new.jar"]
+    ZL.restore_mod_transaction(app.I,n,point)
+    assert app.I.mods(n)==["old.jar"]
+    assert not ZL.mod_restore_points(app.I,n)
+print("Mod replacement rollback verified")

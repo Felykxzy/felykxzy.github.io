@@ -1,10 +1,17 @@
-# Zexora 2.0.0 RC1
+# Zexora 2.0.0 RC2
 
-Development branch: `torchlight-dev`. The stable `launcher` release and main branch are not modified.
+Branch: `torchlight-dev`. Stable release and main are unchanged.
 
-- Windows / macOS / Linux: unit tests and packaged Qt smoke tests must pass before a prerelease is published.
-- Preview app data is separate from stable data; import a copy of a modpack for testing. Windows Preview uses a separate installer ID and folder.
-- Release assets retain the established filenames for updater compatibility. SHA256SUMS.txt is generated from the packaged binaries.
-- Live Minecraft tests are separate from packaging: Vanilla, Fabric, Quilt, Forge and NeoForge, import/export, catalog and a catalog pack launch.
-- This is an RC, not a claim of perfect compatibility. Actual gameplay on the three OSes, real large modpacks, Microsoft authentication and independent review remain required before stable release.
-- Do not merge into main until the owner approves. Before promoting, set the final version, review migration and confirm all release criteria.
+## RC2
+- Tolerant Fabric metadata reading for literal control characters in JSON strings; malformed structure still rejected.
+- Java detection, version test and Mojang runtime download from Settings; explicit JVM minimum validation.
+- Microsoft session refresh preserves refresh tokens; credentials are stored in an available trusted OS credential store, otherwise kept only for the session.
+- Cooperative cancellation of Minecraft/Java preparation. Restarting reuses completed verified files; partial-byte resume and full pause are not implemented.
+- World restore through the Worlds tab preserves the previous saves directory in backups.
+- Undo recorded RC2 mod replacements when the installed files and metadata still match; newer files are kept separately. Earlier backups remain manual.
+- Update links use the selected release channel. Windows installer start failures no longer force launcher exit.
+
+## Release checks
+Windows, macOS, Linux automated tests and packaged Qt smoke tests gate prerelease publication. Live Minecraft checks run separately. RC1 passed all three packaged builds and 11/12 live checks. RC2 results must be checked for this commit; do not treat RC1 results as RC2 verification.
+
+Before stable release: verify actual Microsoft login and OS vaults, launch real modpacks, test old game versions, validate update/rollback and review with the owner. No claim of universal mod compatibility or full dependency resolution.

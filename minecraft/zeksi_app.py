@@ -490,9 +490,25 @@ class App:
                     done += 1
                 except C.LauncherError as e:
                     self.log(str(e), "err")
-            self.updates[name] = []
+            # Recheck after partial success instead of silently discarding failed updates.
+            self.updates[name] = [u for u in todo if os.path.isfile(os.path.join(self.I.mods_dir(name), u["file"]))]
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+
+    def mod_restore_points(self, name):
+        self.meta(name)
+        return ZL.mod_restore_points(self.I, name)
+
+    def restore_mods(self, name, point):
+        self.meta(name)
+        self._ensure_mutable(name)
+        def fn():
+            self._ensure_mutable(name)
+            path = ZL.restore_mod_transaction(self.I, name, point)
+            self.updates.pop(name, None)
+            self.incompat.pop(name, None)
+            return path
+        return self.job("Откатываю обновление модов", fn, lambda p: "Моды восстановлены. Новые файлы сохранены: " + p)
 
     # ---- выключатель модов, зависимости, смена версии
     def toggle_mod(self, name, fn, enabled):

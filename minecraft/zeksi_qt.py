@@ -995,6 +995,7 @@ class InstancePage(QWidget):
         r2.addWidget(self.dep_b)
         r2.addWidget(self.inc_b)
         r2.addWidget(btn(T("change_mod_version"), "", self.change_mod_version))
+        r2.addWidget(btn(T("undo_mod_update"), "", self.undo_mod_update))
         r2.addWidget(btn(T("remove_selected"), "danger", self.remove_sel))
         l1.addLayout(r2)
         self.tabs.addTab(t1, T("tab_mods"))
@@ -1365,6 +1366,15 @@ class InstancePage(QWidget):
                     "title": mod["title"], "version_id": versions[labels.index(selected)]["id"], "replace_file": mod["file"]}))
         run_async(lambda: self.win.app.mod_versions(name, mod["src"], str(mod["pid"])), choose,
                   lambda e: self.win.toast(str(e), "err"))
+
+    def undo_mod_update(self):
+        points = self.win.guard(lambda: self.win.app.mod_restore_points(self.name))
+        if not points:
+            self.win.toast(T("no_restore_points"), "err")
+            return
+        point, ok = QInputDialog.getItem(self, T("undo_mod_update"), T("pick_restore_point"), points, 0, False)
+        if ok and self.win.ask(T("undo_mod_confirm"), T("undo_mod_update")):
+            self.win.guard(lambda: self.win.app.restore_mods(self.name, point))
 
     def remove_sel(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})

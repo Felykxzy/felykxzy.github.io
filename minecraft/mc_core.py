@@ -840,7 +840,7 @@ class Launcher:
             if not re.fullmatch(r"[A-Za-z0-9_-]+", component) or not entries:
                 continue
             version = str((entries[0].get("version") or {}).get("name", ""))
-            m = re.match(r"(?:1\\.)?(\\d+)", version)
+            m = re.match(r"(?:1\.)?(\d+)", version)
             if m:
                 out.append({"component": component, "version": version, "major": int(m.group(1))})
         return sorted(out, key=lambda j: (-j["major"], j["component"]))
@@ -887,12 +887,16 @@ class Launcher:
                         continue
                     try:
                         candidate = self.ensure_java({"javaVersion": {"component": component, "majorVersion": major}})
+                    except DownloadCancelled:
+                        raise
                     except LauncherError as e:
                         self.log("Не удалось установить %s: %s" % (component, e))
                         continue
                     if compatible(candidate):
                         self.log("Подобрана Java из каталога Mojang: %s" % major)
                         return candidate
+            except DownloadCancelled:
+                raise
             except Exception as e:
                 self.log("Не удалось подобрать дополнительную Java из каталога Mojang: %s" % e)
         requirements = "; ".join("%s: %s" % (mid, rule) for mid, rule in rules)
