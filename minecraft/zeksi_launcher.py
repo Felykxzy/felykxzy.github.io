@@ -36,9 +36,9 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     acc = refresh_account(accounts, auth)
     gd = I.game_dir(name)
     o = opts or {}
-    if meta["loader"] == "fabric":
+    if meta["loader"] in C.LOADERS:
         import mc_extras as X
-        issues = X.fabric_preflight(I.mods_dir(name), I.mods(name), minecraft=meta["mc"], loader_version=meta.get("loader_version"))
+        issues = X.loader_preflight(I.mods_dir(name), I.mods(name), meta["loader"], minecraft=meta["mc"], loader_version=meta.get("loader_version"))
         hard = [i for i in issues if i["kind"] != "conflicts"]
         if hard:
             raise C.LauncherError("Исправь несовместимые моды перед запуском: " + "; ".join(
@@ -119,7 +119,7 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
         if mm.get("src") != source or str(mm.get("pid")) != pid:
             raise C.LauncherError("Источник выбранного мода не совпадает.")
     old_enabled = I.mods(name)
-    baseline = X.fabric_preflight(md, old_enabled, minecraft=instance["mc"], loader_version=instance.get("loader_version")) if instance["loader"] == "fabric" else []
+    baseline = X.loader_preflight(md, old_enabled, instance["loader"], minecraft=instance["mc"], loader_version=instance.get("loader_version"))
     def signatures(issues):
         return {(i["kind"], i["mod"], i["target"], i["required"]) for i in issues if i["kind"] != "conflicts"}
     from mc_packs import safe_path
@@ -217,12 +217,13 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
             graph = X.mod_graph(proposed, sorted(os.listdir(proposed)))
             if any(required_dep in g["missing"] for g in graph.values()):
                 raise C.LauncherError("Зависимость всё ещё отсутствует: " + required_dep)
-        if instance["loader"] == "fabric":
-            after = X.fabric_preflight(proposed, os.listdir(proposed), minecraft=instance["mc"], loader_version=instance.get("loader_version"))
+        if instance["loader"] in C.LOADERS:
+            after = X.loader_preflight(proposed, os.listdir(proposed), instance["loader"], minecraft=instance["mc"], loader_version=instance.get("loader_version"))
             introduced = signatures(after) - signatures(baseline)
             if introduced:
                 raise C.LauncherError("Установка создаёт новые конфликты: " +
                                       "; ".join("%s → %s (%s)" % (m, t, r) for _, m, t, r in sorted(introduced)))
+        getattr(builder.net, "check_cancel", lambda: None)()
         backup_root = os.path.join(I.path(name), "mod-backups")
         os.makedirs(backup_root, exist_ok=True)
         backup = tempfile.mkdtemp(prefix="mods-", dir=backup_root)
@@ -357,9 +358,9 @@ def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_
             record_meta(I, real, [m for m in b.mods if m["title"] not in bad])
         else:
             log("Моды не нашлись. Сборка создана пустой, их можно добавить на вкладке «Моды».")
-    if loader == "fabric":
+    if loader in C.LOADERS:
         import mc_extras as X
-        issues = X.fabric_preflight(I.mods_dir(real), I.mods(real), minecraft=mc)
+        issues = X.loader_preflight(I.mods_dir(real), I.mods(real), loader, minecraft=mc)
         hard = [i for i in issues if i["kind"] != "conflicts"]
         if hard:
             warning = "Сборка скачана, но требует исправлений: " + "; ".join(
