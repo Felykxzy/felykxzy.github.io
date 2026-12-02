@@ -204,7 +204,7 @@ class App:
             if any(not t["independent"] and t["id"] != own for t in self._active.values()):
                 raise C.LauncherError("Другая задача меняет файлы. Дождись её завершения.")
 
-    def _staged_import(self, path, net, metadata=None):
+    def _staged_import(self, path, net, metadata=None, replace_name=None):
         """Install away from the visible instance directory; publish complete packs only."""
         import tempfile
         os.makedirs(self.I.dir, exist_ok=True)
@@ -223,13 +223,35 @@ class App:
             staged = C.Instances(temp)
             name = K.import_pack(path, staged, net, progress_log)
             if metadata:
-                staged.update(name, **metadata)
+                staged.update(name, pack_manifest=K.pack_snapshot(staged.game_dir(name)), **metadata)
+            if replace_name:
+                self._ensure_mutable(replace_name)
+                candidate = K.prepare_pack_upgrade(self.I, replace_name, staged, name, metadata,
+                                                   getattr(net, "check_cancel", lambda: None))
             with self.lock:
                 task = self._active.get(task_id)
                 if task and task["cancel_event"].is_set():
                     raise C.DownloadCancelled("Импорт отменён.")
                 if task:
                     task["cancellable"] = False
+                if replace_name:
+                    self._ensure_mutable(replace_name)
+                    original = self.I.path(replace_name)
+                    base = replace_name + " (backup)"
+                    backup, n = base, 2
+                    while os.path.exists(self.I.path(backup)):
+                        backup = "%s (%d)" % (base, n)
+                        n += 1
+                    os.rename(original, self.I.path(backup))
+                    try:
+                        os.rename(candidate, original)
+                    except OSError:
+                        os.rename(self.I.path(backup), original)
+                        raise
+                    self.updates.pop(replace_name, None)
+                    self.incompat.pop(replace_name, None)
+                    self.log("Предыдущая сборка сохранена отдельно: " + backup)
+                    return replace_name
                 base, dest, n = name, name, 2
                 while os.path.exists(self.I.path(dest)):
                     dest = "%s (%d)" % (base, n)
@@ -972,7 +994,18 @@ class App:
 
         previous = a.get("previous_version")
         previous_date = a.get("previous_date")
+        replace_name = a.get("replace_name")
+        if replace_name:
+            old = self.meta(replace_name)
+            origin = old.get("pack_origin") or {}
+            if origin.get("source") != src or origin.get("id") != pid or origin.get("version") != previous or not isinstance(old.get("pack_manifest"), dict):
+                raise C.LauncherError("Нет исходного манифеста или источник изменился.")
+            self._ensure_mutable(replace_name)
         def fn():
+            if replace_name:
+                self._ensure_mutable(replace_name)
+                if (self.meta(replace_name).get("pack_origin") or {}).get("version") != previous:
+                    raise C.LauncherError("Версия сборки уже изменилась.")
             net = self.net_factory()
             if src == "CurseForge":
                 r = net.cf("/mods/%s/files" % pid, pageSize=10)
@@ -1011,21 +1044,22 @@ class App:
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
                 metadata = {"pack_origin": {"source": src, "id": pid, "title": title, "version": version, "date": date}} if version else None
-                return self._staged_import(tmp, net, metadata)
+                return self._staged_import(tmp, net, metadata, replace_name)
             finally:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
-        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n if n else "Новой версии сборки нет.", independent=True, cancellable=True)
+        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n if n else "Новой версии сборки нет.", independent=not bool(replace_name), cancellable=True)
 
-    def update_modpack_copy(self, name):
+    def update_modpack_copy(self, name, in_place=False):
         """Install the newer provider version as a separate instance. Never mutate worlds."""
         origin = self.meta(name).get("pack_origin") or {}
         if not origin.get("version") or origin.get("source") not in ("Modrinth", "CurseForge"):
             raise C.LauncherError("Источник сборки не сохранён. Установи её из каталога вручную.")
         return self.modpack_install({"source": origin["source"], "id": origin["id"], "title": origin.get("title", name),
-                                     "previous_version": origin["version"], "previous_date": origin.get("date")})
+                                     "previous_version": origin["version"], "previous_date": origin.get("date"),
+                                     "replace_name": name if in_place else None})
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
