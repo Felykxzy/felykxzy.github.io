@@ -937,3 +937,51 @@ def loader_preflight(mods_dir, files, loader, minecraft=None, loader_version=Non
             issue(kind, mid, dep, pred, fn, candidates[0][1])
     return issues
 
+def conflict_disable_plans(mods_dir, files, loader, minecraft=None, loader_version=None, locked=(), limit=4):
+    """Offer bounded, explicitly confirmed alternatives; never change files here."""
+    from itertools import combinations
+    files = sorted(set(files))
+    locked = {str(f).casefold() for f in locked}
+    def inspect(enabled):
+        return [i for i in loader_preflight(mods_dir, enabled, loader, minecraft=minecraft,
+                                            loader_version=loader_version) if i["kind"] != "conflicts"]
+    issues = inspect(files)
+    if not issues:
+        return []
+    candidates = set()
+    ids = {}
+    for fn in files:
+        info = read_mod(os.path.join(mods_dir, fn))
+        if info:
+            for mid in [info["id"]] + info["provides"]:
+                ids.setdefault(mid, set()).add(fn)
+    for issue in issues:
+        # Prefer adding genuinely missing dependencies through the existing repair path.
+        if issue["kind"] not in ("duplicate", "version", "breaks", "invalid"):
+            continue
+        for key in ("file", "other_file"):
+            fn = issue.get(key)
+            if fn in files:
+                candidates.add(fn)
+        if issue["kind"] in ("duplicate", "breaks", "version"):
+            candidates.update(ids.get(issue["target"], ()))
+    candidates = sorted(f for f in candidates if f.casefold() not in locked and not os.path.lexists(os.path.join(mods_dir, f + ".disabled")))
+    # Never explore an exponential number of large-pack combinations.
+    if not candidates or len(candidates) > 10:
+        return []
+    plans = []
+    checked = 0
+    for n in range(1, min(3, len(candidates)) + 1):
+        for group in combinations(candidates, n):
+            checked += 1
+            if checked > 48:
+                return plans
+            disabled = set(group)
+            if not inspect([f for f in files if f not in disabled]):
+                plans.append(list(group))
+                if len(plans) >= limit:
+                    return plans
+        if plans:
+            break
+    return plans
+
