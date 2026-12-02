@@ -1,4 +1,12 @@
-# Zexora Launcher 2.0.2
+# Zexora Launcher 2.0.3
+
+### 2.0.3 — Stability Update
+- Cached downloads must match both expected size and SHA-1; bounded downloads of unknown size and more responsive cancellation.
+- Cancel mod update batches and dependency repair; successful individual mod transactions are retained, outstanding updates remain available.
+- Earlier crash diagnostics and credential redaction in task history.
+- AutoTest: Windows Qt screenshots in three language/theme combinations, live Minecraft display captures and mobile-readable Actions summaries. These are smoke tests, not evidence of gameplay or real Microsoft sign-in.
+- Shared AI service is unchanged.
+
 
 ### 2.0.2
 - Reversible, user-confirmed conflict resolution options.

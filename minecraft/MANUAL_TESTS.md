@@ -23,3 +23,12 @@ Record OS/version, release commit, outcome and redacted logs. Do not share token
 - [ ] ATLauncher: supported direct/CDN files, configuration archives, reject unsupported/custom install steps.
 - [ ] Technic Solder: verified archives and standard loader profile; reject legacy custom JAR and unverified URLs.
 - [ ] Cancel external install and check no partial instance appears.
+
+## 2.0.3 — Stability Update (pending manual verification)
+
+- [ ] Cancel a multi-mod update partway through; completed changes remain, pending changes can retry.
+- [ ] Cancel missing dependency repair; no partial mod transactions.
+- [ ] Corrupt cached file with correct length but incorrect digest; verify replacement.
+- [ ] Diagnose an immediate Java process failure without showing credentials.
+- [ ] Review Qt and Minecraft screenshot artifacts on a phone.
+- [ ] Verify main menu, a real singleplayer world, and authorized Microsoft login separately.

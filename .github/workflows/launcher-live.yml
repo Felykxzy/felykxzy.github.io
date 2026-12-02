@@ -1,4 +1,4 @@
-name: Torchlight — живая проверка игры
+name: Zexora AutoTest — живая проверка игры
 on:
   workflow_dispatch:
   push:
@@ -28,13 +28,21 @@ jobs:
       - name: Виртуальный экран и видеодрайвер
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libglu1-mesa libxrandr2 libxcursor1 libxxf86vm1 libxi6 libxrender1 libxext6 libxtst6 libopenal1 || true
+          sudo apt-get install -y -qq xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libglu1-mesa libxrandr2 libxcursor1 libxxf86vm1 libxi6 libxrender1 libxext6 libxtst6 libopenal1 scrot || true
           sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2 || true
       - name: Живой запуск
         run: |
           set -o pipefail
           mkdir -p live-report
           xvfb-run -a -s "-screen 0 1280x720x24" python minecraft/live_test.py 2>&1 | tee live-report/run.txt
+      - name: Отчёт на странице Actions
+        if: always()
+        run: |
+          if test -s live-report/report.md; then
+            cat live-report/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Отчёт не создан. Проверь журнал задания." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Отчёт проверки (без публикации или push)
         if: always()
         uses: actions/upload-artifact@v4

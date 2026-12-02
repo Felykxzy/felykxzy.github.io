@@ -282,3 +282,59 @@ with tempfile.TemporaryDirectory() as root:
     assert not os.path.exists(os.path.join(I.game_dir(n),"server-only.txt"))
 print("Pack upgrade, conflict plans, and FTB fixture verified")
 
+# 2.0.3: both length and digest must match, even for existing cached files.
+with tempfile.TemporaryDirectory() as td:
+    dest = os.path.join(td, "cached.bin")
+    data = b"verified"
+    with open(dest, "wb") as out:
+        out.write(data)
+    h = hashlib.sha1(data).hexdigest()
+    assert C.Launcher._ok(dest, h, len(data))
+    assert not C.Launcher._ok(dest, h, len(data) + 1)
+    assert not C.Launcher._ok(dest, None, 0)
+    assert not C.Launcher._ok(dest, h, "bad")
+
+# The task history must not disclose configured credentials.
+with tempfile.TemporaryDirectory() as td:
+    import time
+    import zeksi_app as Z
+    app = Z.App(root=td)
+    app.cfg["cf_key"] = "test-secret-not-for-logs"
+    def fail():
+        raise RuntimeError("request failed: test-secret-not-for-logs")
+    task = app.job("Redaction fixture", fail)
+    until = time.monotonic() + 10
+    while app.events(0)["busy"] and time.monotonic() < until:
+        time.sleep(0.01)
+    result = next(t for t in app.events(0)["tasks"] if t["id"] == task["task_id"])
+    assert result["status"] == "failed"
+    assert "[REDACTED]" in result["error"] and "test-secret-not-for-logs" not in result["error"]
+
+# Cancel an update batch before its first transaction; all pending updates survive.
+with tempfile.TemporaryDirectory() as td:
+    import zeksi_launcher as ZL
+    app = Z.App(root=td)
+    name = app.I.create("Cancellation fixture", "1.21.1", "fabric")
+    entries = [{"file": "a.jar", "pid": "a", "title": "A"}, {"file": "b.jar", "pid": "b", "title": "B"}]
+    app.updates[name] = list(entries)
+    entered, release = threading.Event(), threading.Event()
+    def blocked(*args, **kwargs):
+        entered.set()
+        if not release.wait(10):
+            raise RuntimeError("test timed out")
+        app.L.check_cancel()
+    with patch.object(ZL, "add_one_mod", side_effect=blocked):
+        task = app.apply_updates(name)
+        try:
+            assert entered.wait(10)
+            app.cancel_queued(task["task_id"])
+        finally:
+            release.set()
+        until = time.monotonic() + 10
+        while app.events(0)["busy"] and time.monotonic() < until:
+            time.sleep(0.01)
+    result = next(t for t in app.events(0)["tasks"] if t["id"] == task["task_id"])
+    assert result["status"] == "cancelled", result
+    assert app.updates[name] == entries
+print("2.0.3 cached length, task redaction and batch cancellation verified")
+

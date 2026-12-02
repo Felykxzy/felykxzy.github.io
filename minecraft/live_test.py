@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Живая проверка: настоящая игра с настоящими серверами Mojang, Fabric, Forge, NeoForge и Modrinth.
 Запускается только в GitHub Actions (там есть интернет и виртуальный экран). Отчёт: live-report/report.md"""
-import os, re, sys, tempfile, time, traceback
+import os, re, sys, tempfile, time, traceback, json, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mc_core as C, mc_update as UPD, zeksi_app as Z
 
@@ -54,6 +54,8 @@ def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\
         seen_m = bool(re.search(markers, txt))
         seen_r = bool(re.search(render, txt))
         if seen_m and seen_r:
+            # Capture a real virtual display frame, without claiming the main menu loaded.
+            time.sleep(3)
             break
         if not app.running(name):
             break
@@ -63,6 +65,12 @@ def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\
     seen_r = bool(re.search(render, txt))
     alive = app.running(name)
     if alive:
+        try:
+            shot = os.path.join(OUT, "game-%s.png" % re.sub(r"\W", "_", name))
+            subprocess.run(["scrot", "-o", shot], check=True, timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            note("Screenshot unavailable: " + name)
         app.stop(name)
         for _ in range(30):
             if not app.running(name):
@@ -238,8 +246,15 @@ for title, fn in (("Ваниль 1.21.1: настоящий запуск", t_van
     step(title, fn)
 
 with open(os.path.join(OUT, "report.md"), "w", encoding="utf-8") as f:
-    f.write("# Живая проверка Torchlight\n\n| Что | Итог | Минут | Подробности |\n|---|---|---|---|\n")
+    f.write("# Zexora AutoTest — живая проверка\n\nКоммит: `%s`\n\n" % os.environ.get("GITHUB_SHA", "local"))
+    f.write("Запуск до маркеров графики; не подтверждает вход Microsoft, главное меню или игровой мир.\n\n")
+    f.write("| Что | Итог | Минут | Подробности |\n|---|---|---|---|\n")
     for t, s, d, sec in rows:
         f.write("| %s | %s | %.1f | %s |\n" % (t, s, sec / 60.0, d.replace("|", "/").replace("\n", " ")[:900]))
+with open(os.path.join(OUT, "report.json"), "w", encoding="utf-8") as f:
+    json.dump({"commit": os.environ.get("GITHUB_SHA", "local"), "version": C.LAUNCHER_VERSION,
+               "scenarios": [{"name": t, "status": s, "seconds": sec, "details": d[:900]} for t, s, d, sec in rows],
+               "screenshots": sorted(n for n in os.listdir(OUT) if n.endswith(".png")),
+               "scope": "Graphics initialization, not main menu or gameplay"}, f, ensure_ascii=False, indent=2)
 note(open(os.path.join(OUT, "report.md"), encoding="utf-8").read())
 sys.exit(1 if any(status != "ok" for _, status, _, _ in rows) else 0)

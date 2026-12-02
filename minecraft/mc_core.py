@@ -52,7 +52,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "2.0.2"
+LAUNCHER_VERSION = "2.0.3"
 NO_WINDOW = 0x08000000
 
 
@@ -617,7 +617,11 @@ class Launcher:
             except Exception as e:
                 last = e
                 if i < 2:
-                    time.sleep(self.retry_wait * (i + 1))
+                    if self.cancel_event is not None:
+                        self.cancel_event.wait(self.retry_wait * (i + 1))
+                    else:
+                        time.sleep(self.retry_wait * (i + 1))
+        self.check_cancel()
         raise LauncherError("Не скачалось: %s (%s)" % (url, last))
 
     def get_json(self, url):
@@ -631,12 +635,14 @@ class Launcher:
         try:
             if not os.path.isfile(path):
                 return False
+            if size is not None and os.path.getsize(path) != int(size):
+                return False
             if sha1:
                 return sha1_file(path).lower() == sha1.lower()
-            if size:
-                return os.path.getsize(path) == int(size)
+            if size is not None:
+                return True
             return os.path.getsize(path) > 0
-        except OSError:
+        except (OSError, ValueError, TypeError):
             return False
 
     def maven_sha1(self, url):
@@ -650,7 +656,10 @@ class Launcher:
     def _download_verified_stream(self, url, path, sha1, size):
         """Resume only content with a known digest; never publish an incomplete file."""
         check_url(url)
-        expected = int(size) if size else None
+        expected = int(size) if size is not None else None
+        if expected is not None and expected < 0:
+            raise LauncherError("Некорректный размер загрузки")
+        max_unknown = 2 * 1024 ** 3
         digest = str(sha1).lower()
         if not re.fullmatch(r"[0-9a-f]{40}", digest):
             raise LauncherError("Некорректная контрольная сумма")
@@ -671,10 +680,12 @@ class Launcher:
                         raise LauncherError("Небезопасный временный файл загрузки")
                     offset = os.path.getsize(part) if os.path.isfile(part) else 0
                     if self._ok(part, digest, size) and (expected is None or offset == expected):
+                        self.check_cancel()
                         os.replace(part, path)
                         return True
-                    if expected is not None and offset >= expected:
-                        os.remove(part)
+                    if (expected is not None and offset >= expected) or (expected is None and offset > max_unknown):
+                        if os.path.exists(part):
+                            os.remove(part)
                         offset = 0
                     headers = {"User-Agent": UA, "Accept-Encoding": "identity"}
                     if offset:
@@ -697,7 +708,7 @@ class Launcher:
                                     os.remove(part)
                                 raise LauncherError("Некорректный ответ Range")
                             start, end, total = map(int, m.groups())
-                            if start != offset or end != total - 1 or (expected is not None and total != expected) or (length is not None and length != end - start + 1):
+                            if start != offset or end < start or end != total - 1 or (expected is not None and total != expected) or (length is not None and length != end - start + 1):
                                 os.remove(part)
                                 raise LauncherError("Некорректный диапазон загрузки")
                             target = total
@@ -708,6 +719,8 @@ class Launcher:
                                 raise LauncherError("Размер ответа не совпадает")
                         else:
                             raise LauncherError("Неожиданный HTTP-статус: %s" % status)
+                        if expected is None and target is not None and target > max_unknown:
+                            raise LauncherError("Файл без заявленного размера слишком большой")
                         deadline = time.monotonic() + 600
                         with open(part, "ab" if offset else "wb") as f:
                             written = offset
@@ -719,8 +732,8 @@ class Launcher:
                                 if not chunk:
                                     break
                                 written += len(chunk)
-                                if target is not None and written > target:
-                                    raise LauncherError("Ответ превышает ожидаемый размер")
+                                if (target is not None and written > target) or (expected is None and written > max_unknown):
+                                    raise LauncherError("Ответ превышает допустимый размер")
                                 f.write(chunk)
                             f.flush()
                             os.fsync(f.fileno())
@@ -756,7 +769,7 @@ class Launcher:
             data = self.get(url)
             if sha1 and hashlib.sha1(data).hexdigest().lower() != sha1.lower():
                 err = "не сошлась контрольная сумма"
-            elif size and len(data) != int(size):
+            elif size is not None and len(data) != int(size):
                 err = "размер %d вместо %s" % (len(data), size)
             elif not data:
                 err = "пустой файл"
@@ -766,12 +779,17 @@ class Launcher:
                 try:
                     with os.fdopen(fd, "wb") as f:
                         f.write(data)
+                    self.check_cancel()
                     os.replace(tmp, path)
                 finally:
                     if os.path.exists(tmp):
                         os.remove(tmp)
                 return True
-            time.sleep(self.retry_wait * (attempt + 1))
+            if self.cancel_event is not None:
+                self.cancel_event.wait(self.retry_wait * (attempt + 1))
+                self.check_cancel()
+            else:
+                time.sleep(self.retry_wait * (attempt + 1))
         raise LauncherError("Файл повреждается при скачивании (%s): %s" % (err, url))
 
     def download_many(self, tasks, label):

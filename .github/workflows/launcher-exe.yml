@@ -40,6 +40,26 @@ jobs:
           export ZEKSI_SELFTEST_LOG="$PWD/qt-self.txt"
           python minecraft/zeksi_qt.py --selftest > qt.log 2>&1 || { for f in qt-self.txt qt-self.txt.fault qt.log; do echo "::error title=$f::$(tail -n 6 $f 2>/dev/null | tr -d '\r' | tr '\n' '|' | tr -d '%' | cut -c1-900)"; done; exit 1; }
           cat qt-self.txt
+      - name: Zexora AutoTest — снимки интерфейса
+        timeout-minutes: 10
+        env:
+          ZEKSI_OFFLINE: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          for mode in ru-dark en-light uk-dark; do
+            export ZEKSI_ROOT="$RUNNER_TEMP/zexora-shots-$mode"
+            python minecraft/zeksi_qt.py --shots "autotest/$mode" "${mode%-*}" "${mode#*-}"
+            test -s "autotest/$mode/1-library.png"
+            test -s "autotest/$mode/2-mods.png"
+          done
+          printf '## Zexora AutoTest — интерфейс\n\n- Commit: `%s`\n- RU dark / EN light / UK dark\n- Снимки настоящего Qt-окна с тестовыми данными: артефакт **zexora-ui-screenshots**.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zexora-ui-screenshots
+          path: autotest/
+          if-no-files-found: warn
       - name: Сборка приложения
         run: |
           printf "BUILD_ID = '%s'\nBUILD_BRANCH = '%s'\nBUILD_DATE = '%s'\n" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$(date -u +'%Y-%m-%d %H:%M:%S')" > minecraft/build_info.py
@@ -165,4 +185,4 @@ jobs:
           for f in Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz; do test -s "$f"; done
           sha256sum Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz > SHA256SUMS.txt
           gh release delete launcher --yes --cleanup-tag || true
-          gh release create launcher Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Zexora 2.0.2 (Windows, macOS, Linux)" --notes "Версия 2.0.2: варианты исправления конфликтов модов, обновление сборок с резервной копией, экспериментальная установка совместимых FTB/ATLauncher/Technic Solder. Автоматические проверки сборки пройдены; реальные модпаки требуют ручной проверки. Имена файлов сохранены для совместимости. build: $GITHUB_SHA"
+          gh release create launcher Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Zexora 2.0.3 (Windows, macOS, Linux)" --notes "Stability Update 2.0.3: проверка размера и хеша кеша, отмена обновления модов и установки зависимостей, диагностика ранних вылетов, безопасные журналы задач и AutoTest со снимками Qt. Автоматические проверки сборки пройдены; живой запуск проверяется отдельно. build: $GITHUB_SHA"

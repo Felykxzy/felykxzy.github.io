@@ -77,7 +77,7 @@ class App:
         return P.Net(self.cfg.get("cf_key", ""), cancel=check)
 
     # ---- события для окна
-    def log(self, text, kind="info"):
+    def _redact_task_text(self, text):
         text = str(text)
         cfg = self.cfg
         secrets = [cfg.get("ai_key"), cfg.get("cf_key")]
@@ -87,6 +87,10 @@ class App:
         for secret in secrets:
             if secret and len(str(secret)) >= 8:
                 text = text.replace(str(secret), "[REDACTED]")
+        return text
+
+    def log(self, text, kind="info"):
+        text = self._redact_task_text(text)
         with self.lock:
             self.seq += 1
             self.lines.append({"id": self.seq, "t": time.strftime("%H:%M:%S"), "text": str(text), "kind": kind})
@@ -160,15 +164,15 @@ class App:
                     self.log(msg, "ok")
             task["status"] = "done"
         except C.DownloadCancelled as e:
-            task["status"], task["error"] = "cancelled", str(e)
+            task["status"], task["error"] = "cancelled", self._redact_task_text(e)
             self.log(str(e))
         except Exception as e:
             if task["cancel_event"].is_set():
                 task["status"], task["error"] = "cancelled", "Загрузка отменена."
                 self.log(task["error"])
             else:
-                task["status"], task["error"] = "failed", str(e)
-                self.log(str(e), "err")
+                task["status"], task["error"] = "failed", self._redact_task_text(e)
+                self.log(task["error"], "err")
         finally:
             if not task["independent"]:
                 self.L.cancel_event = None
@@ -442,7 +446,7 @@ class App:
         C.redact_game_reports(self.I.game_dir(name), getattr(proc, "_zexora_secrets", ()), t0)
         if hasattr(proc, "_zexora_secrets"):
             proc._zexora_secrets = ()
-        if code not in (0, None) and name not in self.stopped and secs > 3:
+        if code not in (0, None) and name not in self.stopped:
             text = "\n".join(self.gamelog.get(name, [])[-200:]) + "\n" + X.newest_crash_text(self.I.game_dir(name), t0)
             self.crash[name] = {"exit": code, "causes": X.analyze_crash(text, code), "at": int(time.time())}
             self.log("Игра «%s» закрылась с ошибкой (код %s)" % (name, code), "err")
@@ -630,8 +634,9 @@ class App:
 
         def fn():
             done, failed = 0, []
-            for u in todo:
+            for idx, u in enumerate(todo):
                 try:
+                    self.L.check_cancel()
                     self._ensure_mutable(name)
                     current = self.meta(name)
                     if u["file"].removesuffix(".disabled") in (current.get("locked_mods") or []):
@@ -645,12 +650,17 @@ class App:
                         raise C.LauncherError("Мод не найден в каталоге.")
                     ZL.add_one_mod(self.I, net, name, src, item, self.log, version_id=u.get("version_id"), replace_file=u["file"])
                     done += 1
+                except C.DownloadCancelled:
+                    self.updates[name] = failed + todo[idx:]
+                    raise
                 except Exception as e:
                     self.log(str(e), "err")
                     failed.append(u)
+                finally:
+                    self.progress(idx + 1, len(todo), "Обновление модов")
             self.updates[name] = failed
             return done
-        return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+        return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n, cancellable=True)
 
     def prune_mod_backups(self, name, keep=10):
         self.meta(name)
@@ -804,6 +814,8 @@ class App:
                                 for chunk in iter(lambda: stream.read(262144), b""):
                                     h.update(chunk)
                             parent_cache[fn_] = net.json(P.MR + "/version_file/" + h.hexdigest() + "?algorithm=sha1")
+                        except C.DownloadCancelled:
+                            raise
                         except Exception:
                             parent_cache[fn_] = {}
                     parent = parent_cache[fn_]
@@ -822,6 +834,8 @@ class App:
                             project = net.json(P.MR + "/project/" + urllib.parse.quote(pid, safe=""))
                             if b.add_mr(pid, project.get("title", pid), why, version_id=vid):
                                 yield b
+                        except C.DownloadCancelled:
+                            raise
                         except Exception as e:
                             self.log("  Modrinth metadata: %s" % e)
 
@@ -834,6 +848,8 @@ class App:
                     try:
                         if b.add_mr(query, query, why):
                             yield b
+                    except C.DownloadCancelled:
+                        raise
                     except Exception as e:
                         self.log("  Modrinth: %s" % e)
                     try:
@@ -845,6 +861,8 @@ class App:
                             candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
                             if candidate.add_mr(pid, h["title"], why):
                                 yield candidate
+                    except C.DownloadCancelled:
+                        raise
                     except Exception as e:
                         self.log("  Modrinth: %s" % e)
                 if not net.cf_key:
@@ -862,12 +880,15 @@ class App:
                             candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
                             if candidate.add_cf(hit, why):
                                 yield candidate
+                    except C.DownloadCancelled:
+                        raise
                     except Exception as e:
                         self.log("  CurseForge: %s" % e)
 
             attempted = set()
             pending = list(todo)
             for dep in pending:
+                self.L.check_cancel()
                 if dep in attempted:
                     continue
                 attempted.add(dep)
@@ -884,6 +905,8 @@ class App:
                             found += 1
                             pending.extend(d for d in self.missing_deps(name) if d not in attempted and d not in pending)
                             break
+                    except C.DownloadCancelled:
+                        raise
                     except Exception as e:
                         self.log("  ! %s: %s" % (dep, e))
             lost = self.missing_deps(name)
@@ -892,7 +915,7 @@ class App:
             return found
         if inline:
             return fn()
-        return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
+        return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None, cancellable=True)
 
     def disable_incompatible(self, name):
         self._ensure_mutable(name)

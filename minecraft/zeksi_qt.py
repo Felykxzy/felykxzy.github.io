@@ -3265,7 +3265,11 @@ def pump(qa, n=6):
 
 
 def shots(outdir, lang="ru", theme="dark"):
-    """Снимки настоящего окна (без экрана): все страницы."""
+    """Снимки настоящего окна (без экрана): все страницы, только тестовые данные."""
+    global OFFLINE
+    OFFLINE = True
+    os.environ["ZEKSI_OFFLINE"] = "1"
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.makedirs(outdir, exist_ok=True)
     qa = start_qt(sys.argv)
     app = make_app(os.environ.get("ZEKSI_ROOT"))
@@ -3281,7 +3285,7 @@ def shots(outdir, lang="ru", theme="dark"):
         pump(qa, 6)
         pm = w.grab()
         assert not pm.isNull(), name
-        pm.save(os.path.join(outdir, name + ".png"))
+        assert pm.save(os.path.join(outdir, name + ".png")), name
         names.append(name)
     snap("1-library")
     w.open_instance("Выживание с магией")
@@ -3306,7 +3310,8 @@ def shots(outdir, lang="ru", theme="dark"):
         d = SettingsDialog(w, i)
         d.show()
         pump(qa, 4)
-        d.grab().save(os.path.join(outdir, nm + ".png"))
+        pm = d.grab()
+        assert not pm.isNull() and pm.save(os.path.join(outdir, nm + ".png")), nm
         d.close()
         names.append(nm)
     w.go_library()
@@ -3320,7 +3325,7 @@ def shots(outdir, lang="ru", theme="dark"):
     w.rebuild()
     w.toast(T("saved"), "ok")
     pm = w.grab()
-    pm.save(os.path.join(outdir, "12-toast.png"))
+    assert not pm.isNull() and pm.save(os.path.join(outdir, "12-toast.png"))
     say("снимки:", ", ".join(names))
     return 0
 

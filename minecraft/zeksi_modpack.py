@@ -13,6 +13,7 @@
 Без окна: python zeksi_modpack.py --mc 1.20.1 --loader fabric --wish "магия, оптимизация" --out .
 """
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -119,6 +120,15 @@ class Net:
         if getattr(self, "_cancel", None) is not None:
             self._cancel()
 
+    def _retry_delay(self, seconds):
+        until = time.monotonic() + seconds
+        while True:
+            self.check_cancel()
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.2, remaining))
+
     def _open(self, url, headers=None):
         if not str(url).lower().startswith("https://"):
             raise urllib.error.URLError("разрешены только https-адреса: %s" % str(url)[:80])
@@ -146,12 +156,12 @@ class Net:
                 return data
             except urllib.error.HTTPError as e:
                 if e.code == 429 and attempt < 3:
-                    time.sleep(2 + attempt * 2)
+                    self._retry_delay(2 + attempt * 2)
                     continue
                 raise
-            except urllib.error.URLError:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError):
                 if attempt < 3:
-                    time.sleep(1.5)
+                    self._retry_delay(1.5)
                     continue
                 raise
 
