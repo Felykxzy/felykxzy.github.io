@@ -482,3 +482,39 @@ with tempfile.TemporaryDirectory() as td:
     assert app.I.mods(n)==["old.jar"]
     assert not ZL.mod_restore_points(app.I,n)
 print("Mod replacement rollback verified")
+
+# Component catalog uses metadata only, filtered by the requested game version.
+with tempfile.TemporaryDirectory() as td:
+    L=C.Launcher(root=td,fetch=lambda u: b'<metadata><versioning><versions><version>1.20.1-47.1.0</version><version>1.21.1-52.0.1</version></versions></versioning></metadata>')
+    assert L.loader_versions("1.20.1","forge")==[{"version":"47.1.0","type":"release"}]
+    L.get_json=lambda u:[{"loader":{"version":"0.16.10","stable":True}},{"loader":{"version":"0.17.0-beta.1","stable":False}}]
+    assert [v["type"] for v in L.loader_versions("1.21.1","fabric")]==["release","beta"]
+    assert L.loader_versions("1.21.1","vanilla")==[]
+
+# Locks are persisted and respected by update discovery and direct deletion.
+with tempfile.TemporaryDirectory() as td:
+    old=fabric("test")
+    newer=jar({"fabric.mod.json":json.dumps({"id":"test","version":"2"})})
+    stable=dict(ver("stable.jar",newer),id="stable",date_published="2026-01-01")
+    beta=dict(ver("beta.jar",newer,"beta"),id="beta",date_published="2026-02-01")
+    net=Net({"/project/test/version":[beta,stable]}, {})
+    app=Z.App(root=td,net_factory=lambda:net)
+    n=app.I.create("Locks","1.21.1","fabric")
+    with open(os.path.join(app.I.mods_dir(n),"old.jar"),"wb") as f:f.write(old)
+    app.I.edit_meta(n,lambda d:d.update({"old.jar":{"src":"Modrinth","pid":"test","title":"Test"}}))
+    app.set_mod_locks(n,["old.jar"],True)
+    assert app.instance(n)["mods"][0]["locked"]
+    app.check_updates(n);wait_idle(app)
+    assert app.updates[n]==[]
+    try:
+        app.remove_mod(n,"old.jar")
+        assert False
+    except C.LauncherError: pass
+    app.set_mod_locks(n,["old.jar"],False)
+    app.set_update_channel(n,"release")
+    app.check_updates(n);wait_idle(app)
+    assert app.updates[n][0]["version_id"]=="stable"
+    app.set_update_channel(n,"beta")
+    app.check_updates(n);wait_idle(app)
+    assert app.updates[n][0]["version_id"]=="beta"
+print("Component catalogs, mod locking and update channel selection verified")

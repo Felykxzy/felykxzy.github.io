@@ -971,6 +971,22 @@ class InstancePage(QWidget):
         self.upd_b = btn(T("apply_updates"), "", self.apply_upd)
         r1.addWidget(self.upd_b)
         l1.addLayout(r1)
+        tools = QHBoxLayout()
+        self.mod_state_filter = QComboBox()
+        for label, key in (("mod_filter_all","all"),("mod_filter_enabled","enabled"),("mod_filter_disabled","disabled"),("mod_filter_locked","locked"),("mod_filter_updates","updates")):
+            self.mod_state_filter.addItem(T(label), key)
+        self.mod_state_filter.currentIndexChanged.connect(self.apply_filter)
+        tools.addWidget(self.mod_state_filter)
+        tools.addWidget(btn(T("lock_mods"), "", lambda: self.lock_selected(True)))
+        tools.addWidget(btn(T("unlock_mods"), "", lambda: self.lock_selected(False)))
+        tools.addStretch(1)
+        tools.addWidget(lab(T("update_channel"), "muted"))
+        self.update_channel = QComboBox()
+        for label, key in (("channel_default","all"),("channel_release","release"),("channel_beta","beta"),("channel_alpha","alpha")):
+            self.update_channel.addItem(T(label), key)
+        self.update_channel.activated.connect(self.change_update_channel)
+        tools.addWidget(self.update_channel)
+        l1.addLayout(tools)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels([T("col_mod"), T("col_source"), T("col_size")])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1064,7 +1080,19 @@ class InstancePage(QWidget):
         java_row.addWidget(btn(T("open"), "", browse_java))
         form.addRow("Java", java_row)
         l5.addLayout(form)
-        l5.addWidget(lab(T("ver_group"), "h3"))
+        self.mem_hint = lab("", "muted", True)
+        l5.addWidget(self.mem_hint)
+        l5.addWidget(lab(T("inst_settings_hint"), "muted", True))
+        l5.addWidget(btn(T("save"), "primary", self.save_settings), 0, Qt.AlignmentFlag.AlignLeft)
+        l5.addStretch(1)
+        self.tabs.addTab(t5, T("tab_settings"))
+        t6 = QWidget()
+        l6 = QVBoxLayout(t6)
+        l6.setContentsMargins(0, 8, 0, 0)
+        l6.addWidget(lab(T("components"), "h3"))
+        self.component_summary = lab("", "muted", True)
+        l6.addWidget(self.component_summary)
+        form6 = QFormLayout()
         vr = QHBoxLayout()
         self.ver_mc = QComboBox()
         self.ver_mc.setEditable(True)
@@ -1072,22 +1100,19 @@ class InstancePage(QWidget):
         self.ver_ld = QComboBox()
         for k in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
             self.ver_ld.addItem(loader_name(k), k)
-        vr.addWidget(self.ver_mc)
-        vr.addWidget(self.ver_ld)
+        form6.addRow("Minecraft", self.ver_mc)
+        form6.addRow(T("component_loader"), self.ver_ld)
         self.loader_pin = QLineEdit()
         self.loader_pin.setPlaceholderText(T("loader_version_auto"))
         self.loader_pin.setMaximumWidth(175)
-        vr.addWidget(self.loader_pin)
-        vr.addWidget(btn(T("ver_change"), "", self.change_ver))
-        vr.addStretch(1)
-        l5.addLayout(vr)
-        l5.addWidget(lab(T("ver_note"), "muted", True))
-        self.mem_hint = lab("", "muted", True)
-        l5.addWidget(self.mem_hint)
-        l5.addWidget(lab(T("inst_settings_hint"), "muted", True))
-        l5.addWidget(btn(T("save"), "primary", self.save_settings), 0, Qt.AlignmentFlag.AlignLeft)
-        l5.addStretch(1)
-        self.tabs.addTab(t5, T("tab_settings"))
+        vr.addWidget(self.loader_pin, 1)
+        vr.addWidget(btn(T("choose_loader_version"), "", self.choose_loader_version))
+        form6.addRow(T("component_version"), vr)
+        l6.addLayout(form6)
+        l6.addWidget(lab(T("ver_note"), "muted", True))
+        l6.addWidget(btn(T("ver_change"), "primary", self.change_ver), 0, Qt.AlignmentFlag.AlignLeft)
+        l6.addStretch(1)
+        self.tabs.addTab(t6, T("components"))
 
     # ---- данные
     def load(self, name, tab=0):
@@ -1147,6 +1172,8 @@ class InstancePage(QWidget):
             self.cover_holder.addWidget(self.cover_w)
         self.play_b.setEnabled(not d["running"])
         self.play_b.setText("▶  " + (T("running") if d["running"] else T("play")))
+        self.component_summary.setText("Minecraft %s · %s %s" % (m["mc"], loader_name(m["loader"]), m.get("loader_version") or T("loader_version_auto")))
+        self.update_channel.setCurrentIndex(max(0,self.update_channel.findData(m.get("update_channel","all"))))
         self.upd = d.get("updates")
         self.upd_b.setVisible(bool(self.upd))
         if self.upd:
@@ -1183,6 +1210,25 @@ class InstancePage(QWidget):
         if self.win.app.versions is None and not OFFLINE:
             run_async(self.win.app.release_versions, lambda vs: put(vs) if self.name == m["name"] else None, lambda e: None)
 
+    def choose_loader_version(self):
+        name = self.name
+        mc, loader = self.ver_mc.currentText().strip(), self.ver_ld.currentData()
+        if loader == "vanilla":
+            self.loader_pin.clear()
+            return
+        def ready(items):
+            if self.name != name or self.ver_mc.currentText().strip() != mc or self.ver_ld.currentData() != loader:
+                return
+            if not items:
+                self.win.toast(T("no_loader_versions"), "err")
+                return
+            labels = [T("loader_version_auto")] + ["%s · %s" % (v["version"], v["type"]) for v in items]
+            selected, ok = QInputDialog.getItem(self, T("choose_loader_version"), T("component_version"), labels, 0, False)
+            if ok:
+                i = labels.index(selected)
+                self.loader_pin.setText(items[i-1]["version"] if i else "")
+        run_async(lambda: self.win.app.L.loader_versions(mc, loader), ready, lambda e: self.win.toast(str(e), "err"))
+
     def change_ver(self):
         mc, ld = self.ver_mc.currentText().strip(), self.ver_ld.currentData()
         m = self.win.app.meta(self.name)
@@ -1203,7 +1249,7 @@ class InstancePage(QWidget):
         grey = QBrush(QColor(128, 134, 146))
         for i, md in enumerate(mods):
             on = md.get("enabled", True)
-            text = md["title"] + ("" if on else "  (%s)" % T("mod_off")) + ("  ⚠" if md.get("missing") else "")
+            text = md["title"] + ("  🔒" if md.get("locked") else "") + ("" if on else "  (%s)" % T("mod_off")) + ("  ⚠" if md.get("missing") else "")
             it = QTableWidgetItem(text)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
@@ -1295,8 +1341,26 @@ class InstancePage(QWidget):
 
     def apply_filter(self):
         q = self.filter.text().strip().lower()
+        mode = self.mod_state_filter.currentData()
+        updates = {u["file"] for u in (getattr(self,"upd",None) or [])}
         for i, md in enumerate(getattr(self, "mods", [])):
-            self.table.setRowHidden(i, bool(q) and q not in md["title"].lower())
+            match = mode == "all" or (mode == "enabled" and md.get("enabled")) or (mode == "disabled" and not md.get("enabled")) or (mode == "locked" and md.get("locked")) or (mode == "updates" and md["file"] in updates)
+            self.table.setRowHidden(i, not match or (bool(q) and q not in (md["title"]+" "+md["file"]+" "+md["src"]).lower()))
+
+    def lock_selected(self, locked):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        if not rows:
+            self.win.toast(T("pick_mod"), "err")
+            return
+        if self.win.guard(lambda: self.win.app.set_mod_locks(self.name, [self.mods[r]["file"] for r in rows], locked)) is not None:
+            self.refresh()
+
+    def change_update_channel(self, *_):
+        if self.win.guard(lambda: self.win.app.set_update_channel(self.name, self.update_channel.currentData())) is not None:
+            self.refresh()
+            self.check_upd()
+        else:
+            self.refresh()
 
     # ---- действия
     def play(self):
@@ -1352,6 +1416,9 @@ class InstancePage(QWidget):
             return
         mod = self.mods[rows[0]]
         name = self.name
+        if mod.get("locked"):
+            self.win.toast(T("mod_locked_hint"), "err")
+            return
         if not mod.get("pid") or mod.get("src") not in ("Modrinth", "CurseForge"):
             self.win.toast(T("unknown_mod_source"), "err")
             return
