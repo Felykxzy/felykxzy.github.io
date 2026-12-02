@@ -625,6 +625,14 @@ class Launcher:
         except OSError:
             return False
 
+    def maven_sha1(self, url):
+        """Fetch the publisher's checksum via the same HTTPS repository."""
+        raw = self.get(url + ".sha1").decode("ascii", "strict").strip()
+        match = re.fullmatch(r"([0-9a-fA-F]{40})(?:[ \t]+[^\r\n]+)?", raw)
+        if not match:
+            raise LauncherError("Некорректная контрольная сумма Maven: " + url)
+        return match.group(1).lower()
+
     def download(self, url, path, sha1=None, size=None):
         """Скачивает файл с проверкой. Целый файл не трогает. True если скачивали."""
         self.check_cancel()
@@ -820,7 +828,8 @@ class Launcher:
             url = "%s/%s/neoforge-%s-installer.jar" % (NEO_MAVEN, ver, ver)
         self.log("Скачиваю установщик %s %s" % ("Forge" if loader == "forge" else "NeoForge", ver))
         inst_jar = os.path.join(self.root, "installers", os.path.basename(url))
-        self.download(url, inst_jar)
+        digest = self.maven_sha1(url)
+        self.download(url, inst_jar, digest)
         van, _ = self.resolve(mc, None)       # ванильная версия нужна установщику
         cl = van["downloads"]["client"]
         self.download(cl["url"], os.path.join(self.versions_dir, mc, mc + ".jar"), cl.get("sha1"), cl.get("size"))
@@ -835,6 +844,8 @@ class Launcher:
         before = set(os.listdir(self.versions_dir))
         java = self.ensure_java(van)
         self.log("Устанавливаю %s (это может занять несколько минут)" % ("Forge" if loader == "forge" else "NeoForge"))
+        if sha1_file(inst_jar).lower() != digest:
+            raise LauncherError("Контрольная сумма установщика изменилась.")
         r = self.run_installer([java, "-jar", inst_jar, "--installClient", self.root], self.root)
         found = None
         for d in sorted(set(os.listdir(self.versions_dir)) - before):
@@ -862,14 +873,28 @@ class Launcher:
         return found
 
     def run_installer(self, cmd, cwd):
-        kw = {"cwd": cwd, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "timeout": 1800}
+        kw = {"cwd": cwd, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
         if os_name() == "windows":
             kw["creationflags"] = NO_WINDOW
+        self.check_cancel()
+        p = subprocess.Popen(cmd, **kw)
+        deadline = time.monotonic() + 1800
         try:
-            p = subprocess.run(cmd, **kw)
-        except subprocess.TimeoutExpired:
-            raise LauncherError("Установщик не закончил за 30 минут. Проверь интернет и попробуй ещё раз.")
-        out = p.stdout.decode("utf-8", "replace") if p.stdout else ""
+            while True:
+                self.check_cancel()
+                if time.monotonic() >= deadline:
+                    raise LauncherError("Установщик не закончил за 30 минут.")
+                try:
+                    output, _ = p.communicate(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            if p.poll() is None:
+                p.kill()
+            p.communicate()
+            raise
+        out = output.decode("utf-8", "replace") if output else ""
         if p.returncode != 0:
             raise LauncherError("Установщик вернул ошибку: " + " | ".join(out.strip().splitlines()[-3:]))
         return out
@@ -1121,13 +1146,26 @@ class Launcher:
                 shutil.copyfile(jar, own)
             jar = own
         files = self.lib_files(ver)
+        if loader in ("fabric", "quilt"):
+            # Missing inline hashes must be supplied by the library repository.
+            files = [(u, p, digest or (self.maven_sha1(u) if u else None), size, lib)
+                     for u, p, digest, size, lib in files]
         self.log("Библиотеки: %d" % len(files))
         self.download_many([(u, p, s, z) for u, p, s, z, _ in files if u], "Библиотеки")
-        ndir = os.path.join(self.versions_dir, vid, "natives")
-        for u, p, s, z, lib in files:
-            if lib is not None:
-                self._extract_natives(p, ndir, (lib.get("extract") or {}).get("exclude", []))
-        os.makedirs(ndir, exist_ok=True)
+        natives = [(p, (lib.get("extract") or {}).get("exclude", [])) for _, p, _, _, lib in files if lib is not None]
+        fingerprint = hashlib.sha256(json.dumps([(sha1_file(p), ex) for p, ex in natives], sort_keys=True).encode()).hexdigest()[:24]
+        ndir = os.path.join(self.versions_dir, vid, "natives-" + fingerprint)
+        # New archive contents get a different directory; do not replace DLLs used by another game.
+        if not os.path.isdir(ndir):
+            with tempfile.TemporaryDirectory(prefix=".natives-", dir=os.path.dirname(ndir)) as stage:
+                target = os.path.join(stage, "files")
+                os.makedirs(target)
+                for p, exclude in natives:
+                    self._extract_natives(p, target, exclude)
+                os.rename(target, ndir)
+        else:
+            for p, exclude in natives:
+                self._extract_natives(p, ndir, exclude)
         logcfg = None
         lc = (ver.get("logging") or {}).get("client")
         if lc and lc.get("file"):
@@ -1162,9 +1200,20 @@ class Launcher:
                     if n.endswith("/") or any(n.startswith(x) for x in exclude):
                         continue
                     dst = os.path.join(ndir, os.path.basename(n))
-                    if not os.path.exists(dst):
-                        with z.open(n) as s, open(dst, "wb") as d:
-                            shutil.copyfileobj(s, d)
+                    info = z.getinfo(n)
+                    if not os.path.basename(n):
+                        continue
+                    data = z.read(info)
+                    if os.path.isfile(dst) and sha1_file(dst) == hashlib.sha1(data).hexdigest():
+                        continue
+                    fd, tmp = tempfile.mkstemp(prefix=".native-", dir=ndir)
+                    try:
+                        with os.fdopen(fd, "wb") as d:
+                            d.write(data)
+                        os.replace(tmp, dst)
+                    finally:
+                        if os.path.exists(tmp):
+                            os.remove(tmp)
         except zipfile.BadZipFile:
             raise LauncherError("Библиотека повреждена: " + jar)
 

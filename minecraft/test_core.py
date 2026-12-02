@@ -58,6 +58,9 @@ put(C.FABRIC_META + "/versions/loader/1.21.1/0.16.10/profile/json", {
     "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.10", "url": "http://f/"}, {"name": "a:lib1:9", "url": "http://f/"}]})
 put("http://f/net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar", FL)
 put("http://f/a/lib1/9/lib1-9.jar", b"LIB1V9")
+for url in list(W):
+    if url.startswith("http://f/") and url.endswith(".jar"):
+        put(url + ".sha1", sha(W[url]).encode())
 
 calls = {"n": 0}
 def fetch(url):
@@ -95,6 +98,11 @@ with tempfile.TemporaryDirectory() as td:
     cp = cmd[cmd.index("-cp") + 1]
     assert "fabric-loader-0.16.10.jar" in cp and "lib1-9.jar" in cp and "lib1-1.jar" not in cp, cp   # версия загрузчика главнее
     assert cmd.index("net.fabricmc.loader.impl.launch.knot.KnotClient") < cmd.index("--username")
+    # A corrupt native is replaced, not silently reused.
+    native = os.path.join(inst["natives"], "lwjgl.dll")
+    with open(native, "wb") as f: f.write(b"old")
+    L.install("1.21.1")
+    with open(native, "rb") as f: assert f.read() == b"D"
     # повреждённый файл перекачивается
     bad = os.path.join(td, "libraries", "a", "lib1", "1", "lib1-1.jar"); open(bad, "wb").write(b"XX")
     L.install("1.21.1"); assert open(bad, "rb").read() == b"LIB1"
@@ -109,6 +117,9 @@ with tempfile.TemporaryDirectory() as td:
     put(C.FORGE_MAVEN + "/1.21.1-52.0.0/forge-1.21.1-52.0.0-installer.jar", b"FORGEINSTALLER")
     put(C.NEO_MAVEN + "/maven-metadata.xml", b"<versioning><versions><version>21.1.5</version><version>21.1.172</version><version>21.1.200-beta</version><version>21.0.9</version><version>20.4.1</version></versions></versioning>")
     put(C.NEO_MAVEN + "/21.1.172/neoforge-21.1.172-installer.jar", b"NEOINSTALLER")
+    for url in list(W):
+        if url.endswith("-installer.jar"):
+            put(url + ".sha1", sha(W[url]).encode())
     ran = []
     def fake_installer(cmd, cwd):
         ran.append(cmd)
@@ -125,6 +136,15 @@ with tempfile.TemporaryDirectory() as td:
                                  {"name": "a:lib1:9", "url": "http://f/"}]}, open(os.path.join(td, "versions", vid, vid + ".json"), "w"))
         return "ok"
     L.run_installer = fake_installer
+    forge_url = C.FORGE_MAVEN + "/1.21.1-52.0.0/forge-1.21.1-52.0.0-installer.jar"
+    saved = W[forge_url]
+    W[forge_url] = b"tampered"
+    try:
+        L.install("1.21.1", "forge")
+        assert False
+    except C.LauncherError:
+        assert not ran, "unverified installer must not execute"
+    W[forge_url] = saved
     fo = L.install("1.21.1", "forge")
     assert fo["id"] == "1.21.1-forge-52.0.0" and len(ran) == 1
     assert os.path.isfile(os.path.join(td, "versions", fo["id"], fo["id"] + ".jar")) and fo["jar"].endswith("1.21.1-forge-52.0.0.jar")
