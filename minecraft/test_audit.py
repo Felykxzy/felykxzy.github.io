@@ -169,3 +169,65 @@ with tempfile.TemporaryDirectory() as td:
         try:app.modpack_install({"source":source,"id":"100"});assert False
         except C.LauncherError:pass
 print("External catalog read-only policy verified")
+
+# Resumable download must validate the final digest before publishing.
+from unittest.mock import patch
+with tempfile.TemporaryDirectory() as td:
+    content = b"abcdef"
+    url = "https://example.invalid/file.jar"
+    dest = os.path.join(td, "libraries", "file.jar")
+    launcher = C.Launcher(root=td, retry_wait=0)
+    seen = []
+    class Response(io.BytesIO):
+        def __init__(self, data, status, headers):
+            super().__init__(data)
+            self.status, self.headers = status, headers
+        def getcode(self):
+            return self.status
+    class Opener:
+        def open(self, request, timeout):
+            seen.append(request.get_header("Range"))
+            if len(seen) == 1:
+                return Response(b"abc", 200, {"Content-Length": "6"})
+            return Response(b"def", 206, {"Content-Length": "3", "Content-Range": "bytes 3-5/6"})
+    with patch.object(C.urllib.request, "build_opener", return_value=Opener()):
+        assert launcher.download(url, dest, hashlib.sha1(content).hexdigest(), len(content))
+    assert seen == [None, "bytes=3-"], seen
+    with open(dest, "rb") as f:
+        assert f.read() == content
+    os.remove(dest)
+    class BadOpener:
+        def open(self, request, timeout):
+            return Response(b"xxxxxx", 200, {"Content-Length": "6"})
+    with patch.object(C.urllib.request, "build_opener", return_value=BadOpener()):
+        try:
+            launcher.download(url, dest, hashlib.sha1(content).hexdigest(), len(content))
+            assert False, "bad digest must fail"
+        except C.LauncherError:
+            assert not os.path.exists(dest)
+print("Verified range resume and corrupt download rejection")
+
+# Non-Fabric diagnostics: definite missing, duplicate and version mismatch.
+with tempfile.TemporaryDirectory() as td:
+    def jar(fn, member, data):
+        with zipfile.ZipFile(os.path.join(td, fn), "w") as z:
+            z.writestr(member, data)
+    for loader, member in (("forge", "META-INF/mods.toml"), ("neoforge", "META-INF/neoforge.mods.toml")):
+        jar("a.jar", member, '[[mods]]\nmodId="a"\nversion="1.0"\n[[dependencies.a]]\nmodId="b"\nmandatory=true\nversionRange="[2.0,3.0)"\nside="BOTH"\n')
+        jar("b.jar", member, '[[mods]]\nmodId="b"\nversion="1.0"\n')
+        import importlib.util
+        if importlib.util.find_spec("tomllib"):
+            assert any(x["kind"] == "missing" for x in X.loader_preflight(td, ["a.jar"], loader))
+            assert any(x["kind"] == "version" for x in X.loader_preflight(td, ["a.jar", "b.jar"], loader))
+            jar("b2.jar", member, '[[mods]]\nmodId="b"\nversion="2.0"\n')
+            assert any(x["kind"] == "duplicate" for x in X.loader_preflight(td, ["b.jar", "b2.jar"], loader))
+            assert not X.loader_preflight(td, ["a.jar", "b2.jar"], loader)
+    jar("q.jar", "quilt.mod.json", json.dumps({"quilt_loader":{"id":"q","version":"1.0","depends":[{"id":"dep","versions":">=2.0"}]}}))
+    jar("dep.jar", "quilt.mod.json", json.dumps({"quilt_loader":{"id":"dep","version":"1.0"}}))
+    assert any(x["kind"] == "missing" for x in X.loader_preflight(td, ["q.jar"], "quilt"))
+    assert any(x["kind"] == "version" for x in X.loader_preflight(td, ["q.jar","dep.jar"], "quilt"))
+    assert X.maven_version_matches("2.0", "[2.0,3.0)") is True
+    assert X.maven_version_matches("3.0", "[2.0,3.0)") is False
+    assert X.maven_version_matches("2.0-beta", "[2.0,3.0)") is None
+print("Multi-loader metadata diagnostics verified")
+
