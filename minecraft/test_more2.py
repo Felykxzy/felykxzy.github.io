@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as td:
     idx = {"formatVersion": 1, "game": "minecraft", "name": "Большая сборка", "versionId": "1", "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.0"}}
     pack = jar({"modrinth.index.json": json.dumps(idx)})
     hits = {"hits": [{"project_id": "abc123", "title": "Большая сборка", "description": "Много всего", "downloads": 5000, "icon_url": ""}], "total_hits": 1}
-    routes = {"/search": hits, "/project/abc123/version": [ver("pack.zip", b"zzz"), ver("pack.mrpack", pack)]}
+    routes = {"/search": hits, "/project/abc123/version": [ver("pack.zip", b"zzz"), dict(ver("pack.mrpack", pack), id="v1", date_published="2026-01-01T00:00:00Z")]}
     app = Z.App(root=td, net_factory=lambda: Net(routes, {"https://x/pack.mrpack": pack}), launcher_fetch=lambda u: (_ for _ in ()).throw(IOError("нет сети")))
     r = app.modpack_search({"q": "большая", "source": "Modrinth"})
     assert r["total"] == 1 and r["items"][0]["id"] == "abc123" and r["items"][0]["downloads"] == 5000, r
@@ -139,6 +139,22 @@ with tempfile.TemporaryDirectory() as td:
     app.modpack_install({"source": "Modrinth", "id": "abc123", "title": "Большая сборка"}); wait_idle(app)
     names = [i["name"] for i in app.I.list()]; assert names == ["Большая сборка"], (names, app.events(0)["lines"][-3:])
     m = app.meta("Большая сборка"); assert m["mc"] == "1.21.1" and m["loader"] == "fabric"
+    assert m["pack_origin"]["version"] == "v1"
+    original = os.path.join(app.I.game_dir("Большая сборка"), "saves", "world", "marker.txt")
+    os.makedirs(os.path.dirname(original), exist_ok=True)
+    with open(original, "w", encoding="utf-8") as f:
+        f.write("keep me")
+    app.update_modpack_copy("Большая сборка"); wait_idle(app)
+    assert len(app.I.list()) == 1
+    idx["versionId"] = "2"
+    pack = jar({"modrinth.index.json": json.dumps(idx)})
+    routes["/project/abc123/version"] = [dict(ver("pack.mrpack", pack), id="v2", date_published="2026-02-01T00:00:00Z")]
+    app.update_modpack_copy("Большая сборка"); wait_idle(app)
+    assert len(app.I.list()) == 2, app.events(0)["lines"][-3:]
+    assert app.meta("Большая сборка")["pack_origin"]["version"] == "v1"
+    assert app.meta("Большая сборка (2)")["pack_origin"]["version"] == "v2"
+    with open(original, encoding="utf-8") as f:
+        assert f.read() == "keep me"
     # CurseForge: без ссылки на скачивание понятная ошибка, с ссылкой сборка ставится
     class CFNet(Net):
         cf_key = "k"
@@ -461,6 +477,23 @@ with tempfile.TemporaryDirectory() as td:
     assert app.events(0)["tasks"][0]["status"]=="cancelled"
     assert app.L.cancel_event is None
 print("Cooperative cancellation verified")
+
+with tempfile.TemporaryDirectory() as td:
+    app=Z.App(root=td)
+    started=threading.Event()
+    def independent_download():
+        net=app.net_factory()
+        started.set()
+        while True:
+            net.check_cancel()
+            time.sleep(0.01)
+    tid=app.job("pack",independent_download,independent=True,cancellable=True)["task_id"]
+    assert started.wait(3)
+    app.cancel_queued(tid)
+    wait_idle(app)
+    assert app.events(0)["tasks"][0]["status"]=="cancelled"
+    assert app.L.cancel_event is None
+print("Independent cancellation verified")
 
 # Undo a replacement only while its recorded metadata and files match.
 with tempfile.TemporaryDirectory() as td:
