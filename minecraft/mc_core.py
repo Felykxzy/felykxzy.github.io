@@ -52,7 +52,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "2.0.3"
+LAUNCHER_VERSION = "2.1.0"
 NO_WINDOW = 0x08000000
 
 

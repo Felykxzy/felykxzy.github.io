@@ -1040,16 +1040,58 @@ class App:
         return {"items": [{"id": h["project_id"], "title": h["title"], "desc": h.get("description", ""), "downloads": h.get("downloads", 0),
                            "icon": h.get("icon_url") or ""} for h in r.get("hits", [])], "total": r.get("total_hits", 0)}
 
+    def modpack_versions(self, source, pid):
+        pid = str(pid)
+        if not pid or not pid.isascii() or not all(ch.isalnum() or ch in "-_" for ch in pid):
+            raise C.LauncherError("Некорректный ID сборки.")
+        net = self.net_factory()
+        if source in ("FTB", "ATLauncher", "Technic"):
+            return K.external_pack_versions(net, source, pid)
+        if source == "CurseForge":
+            rows = net.cf("/mods/%s/files" % pid, pageSize=50).get("data", [])
+            result = [{"id": str(v["id"]), "name": v.get("displayName") or v.get("fileName") or str(v["id"]),
+                       "type": {1:"release", 2:"beta", 3:"alpha"}.get(v.get("releaseType"), "unknown"),
+                       "mc": ", ".join(str(x) for x in v.get("gameVersions", [])[:8]), "date": v.get("fileDate") or ""}
+                      for v in rows if v.get("id") and v.get("downloadUrl")]
+        elif source == "Modrinth":
+            rows = net.json("%s/project/%s/version" % (P.MR, pid))
+            result = [{"id": str(v["id"]), "name": v.get("version_number") or v.get("name") or str(v["id"]),
+                       "type": v.get("version_type") or "unknown", "mc": ", ".join(v.get("game_versions") or []),
+                       "date": v.get("date_published") or ""}
+                      for v in rows if v.get("id") and any(str(x.get("filename", "")).lower().endswith(".mrpack") and x.get("url") for x in v.get("files") or [])]
+        else:
+            raise C.LauncherError("Неизвестный каталог.")
+        return sorted(result, key=lambda v: (v["type"] == "release", v["date"]), reverse=True)[:200]
+
+    def modpack_update_preview(self, name):
+        m = self.meta(name)
+        origin = m.get("pack_origin") or {}
+        if origin.get("source") not in ("Modrinth", "CurseForge") or not origin.get("version"):
+            raise C.LauncherError("Источник сборки не сохранён.")
+        versions = self.modpack_versions(origin["source"], origin["id"])
+        # Do not offer an accidental downgrade when updating a managed instance.
+        versions = [v for v in versions if v["id"] != origin["version"] and
+                    (not origin.get("date") or (v["date"] and v["date"] > origin["date"]))]
+        baseline = m.get("pack_manifest")
+        changed = None
+        if isinstance(baseline, dict):
+            current = K.pack_snapshot(self.I.game_dir(name))
+            changed = sum(current.get(k) != digest for k, digest in baseline.items())
+        return {"current": str(origin["version"]), "versions": versions, "local_changes": changed}
+
     def modpack_install(self, a):
         src, pid, title = a.get("source", "Modrinth"), str(a.get("id", "")), a.get("title", "") or "сборка"
         if src not in ("Modrinth","CurseForge","FTB","ATLauncher","Technic"):
             raise C.LauncherError("Неизвестный каталог.")
         if not pid or not pid.isascii() or not all(ch.isalnum() or ch in "-_" for ch in pid):
             raise C.LauncherError("Не понял, какую сборку ставить.")
+        selected = a.get("version_id")
+        if selected is not None and (not isinstance(selected, str) or not selected or len(selected) > 128 or any(ch in selected for ch in "/\\") or any(ord(ch) < 32 for ch in selected)):
+            raise C.LauncherError("Некорректный ID версии.")
         if src in ("FTB","ATLauncher","Technic"):
             def external():
                 net = self.net_factory()
-                return self._staged_import(lambda I, n, log: K.external_client_pack(I, n, src, pid, title, log), net)
+                return self._staged_import(lambda I, n, log: K.external_client_pack(I, n, src, pid, title, log, selected), net)
             return self.job("Скачиваю: " + title, external, lambda n: "Сборка «%s» добавлена." % n, independent=True, cancellable=True)
 
         previous = a.get("previous_version")
@@ -1068,8 +1110,16 @@ class App:
                     raise C.LauncherError("Версия сборки уже изменилась.")
             net = self.net_factory()
             if src == "CurseForge":
-                r = net.cf("/mods/%s/files" % pid, pageSize=10)
-                f = next((x for x in r.get("data", []) if x.get("downloadUrl")), None)
+                if selected:
+                    if not selected.isdigit():
+                        raise C.LauncherError("Некорректный ID файла CurseForge.")
+                    row = net.cf("/mods/%s/files/%s" % (pid, selected)).get("data")
+                    if not isinstance(row, dict) or str(row.get("id")) != selected or str(row.get("modId", pid)) != pid:
+                        raise C.LauncherError("Выбранный файл не принадлежит сборке.")
+                    f = row if row.get("downloadUrl") else None
+                else:
+                    r = net.cf("/mods/%s/files" % pid, pageSize=10)
+                    f = next((x for x in r.get("data", []) if x.get("downloadUrl")), None)
                 if not f:
                     raise C.LauncherError("Автор «%s» запретил скачивание программами. Скачай .zip на сайте CurseForge и перетащи его в окно." % title)
                 version, date = str(f.get("id") or ""), str(f.get("fileDate") or "")
@@ -1078,7 +1128,8 @@ class App:
                 chk = {"filename": "x.zip", "size": f.get("fileLength"), "sha1": hashes.get(1)}
             else:
                 vs = net.json("%s/project/%s/version" % (P.MR, pid))
-                rel = [v for v in vs if v.get("version_type") == "release"] + [v for v in vs if v.get("version_type") != "release"]
+                rel = ([v for v in vs if str(v.get("id")) == selected] if selected else
+                       [v for v in vs if v.get("version_type") == "release"] + [v for v in vs if v.get("version_type") != "release"])
                 f = None
                 for v in rel:
                     f = next((x for x in (v.get("files") or []) if x.get("filename", "").lower().endswith(".mrpack")), None)
@@ -1090,7 +1141,11 @@ class App:
                 url, ext = f["url"], ".mrpack"
                 h = f.get("hashes", {})
                 chk = {"filename": "x.zip", "sha1": h.get("sha1"), "sha512": h.get("sha512"), "size": f.get("size")}
-            if previous and (previous == version or (previous_date and date and date < previous_date)):
+            if selected and version != selected:
+                raise C.LauncherError("Выбранная версия изменилась.")
+            if previous and (previous == version or (previous_date and (not date or date < previous_date))):
+                if selected:
+                    raise C.LauncherError("Выбранная версия не новее текущей.")
                 return None
             if previous and not version:
                 raise C.LauncherError("Каталог не сообщил версию сборки.")
@@ -1112,14 +1167,14 @@ class App:
                     pass
         return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n if n else "Новой версии сборки нет.", independent=not bool(replace_name), cancellable=True)
 
-    def update_modpack_copy(self, name, in_place=False):
+    def update_modpack_copy(self, name, in_place=False, version_id=None):
         """Install the newer provider version as a separate instance. Never mutate worlds."""
         origin = self.meta(name).get("pack_origin") or {}
         if not origin.get("version") or origin.get("source") not in ("Modrinth", "CurseForge"):
             raise C.LauncherError("Источник сборки не сохранён. Установи её из каталога вручную.")
         return self.modpack_install({"source": origin["source"], "id": origin["id"], "title": origin.get("title", name),
                                      "previous_version": origin["version"], "previous_date": origin.get("date"),
-                                     "replace_name": name if in_place else None})
+                                     "replace_name": name if in_place else None, "version_id": version_id})
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
@@ -1241,6 +1296,13 @@ class App:
         return self.job("Импорт сборок Preview", fn, lambda names: "Импортировано сборок Preview: %d" % len(names))
 
     # ---- импорт и экспорт
+    def import_instance_folder(self, path):
+        if not os.path.isdir(path):
+            raise C.LauncherError("Папка не найдена.")
+        return self.job("Импорт папки: " + os.path.basename(path),
+                        lambda: self._staged_import(lambda I, net, log: K.import_prism_folder(path, I, net, log), self.net_factory()),
+                        lambda n: "Сборка «%s» добавлена." % n, independent=True, cancellable=True)
+
     def import_pack(self, path):
         if not os.path.isfile(path):
             raise C.LauncherError("Файл не найден: %s" % path)

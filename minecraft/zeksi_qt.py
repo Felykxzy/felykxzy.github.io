@@ -1293,13 +1293,33 @@ class InstancePage(QWidget):
                 self.loader_pin.setText(items[i-1]["version"] if i else "")
         run_async(lambda: self.win.app.L.loader_versions(mc, loader), ready, lambda e: self.win.toast(str(e), "err"))
 
+    def select_pack_update(self, in_place):
+        name = self.name
+        def ready(info):
+            if self.name != name:
+                return
+            versions = info["versions"]
+            if not versions:
+                self.win.toast(T("pack_no_new_version"), "")
+                return
+            labels = ["%s · %s · %s [%s]" % (v["name"], v["type"], v["mc"] or "—", v["id"]) for v in versions]
+            label, accepted = QInputDialog.getItem(self, T("pack_select_version"), T("pack_current_version", info["current"]), labels, 0, False)
+            if not accepted:
+                return
+            v = versions[labels.index(label)]
+            changes = info["local_changes"]
+            note = T("pack_local_changes", changes) if changes is not None else T("pack_no_baseline")
+            question = T("pack_update_inplace_ask" if in_place else "pack_update_copy_ask")
+            if self.win.ask(question + "\n\n" + T("pack_current_version", info["current"]) + " → " + v["name"] + "\n" + note,
+                            T("pack_update_inplace" if in_place else "pack_update_copy")):
+                self.win.guard(lambda: self.win.app.update_modpack_copy(name, in_place=in_place, version_id=v["id"]))
+        run_async(lambda: self.win.app.modpack_update_preview(name), ready, lambda e: self.win.toast(str(e), "err"))
+
     def update_pack_inplace(self):
-        if self.win.ask(T("pack_update_inplace_ask"), T("pack_update_inplace")):
-            self.win.guard(lambda: self.win.app.update_modpack_copy(self.name, in_place=True))
+        self.select_pack_update(True)
 
     def update_pack_copy(self):
-        if self.win.ask(T("pack_update_copy_ask"), T("pack_update_copy")):
-            self.win.guard(lambda: self.win.app.update_modpack_copy(self.name))
+        self.select_pack_update(False)
 
     def change_ver(self):
         mc, ld = self.ver_mc.currentText().strip(), self.ver_ld.currentData()
@@ -1708,6 +1728,7 @@ class LibraryPage(QWidget):
         self.group_filter.currentIndexChanged.connect(self.render)
         top.addWidget(self.group_filter)
         top.addWidget(btn(T("import"), "", win.import_dialog, T("import_tip")))
+        top.addWidget(btn(T("import_instance_folder"), "", win.import_folder_dialog))
         top.addWidget(btn("+  " + T("new_inst"), "primary", win.go_create))
         v.addLayout(top)
         sc = QScrollArea()
@@ -2692,16 +2713,41 @@ class PackBrowserPage(QWidget):
         run_async(lambda: self.win.app.modpack_search(q), ok, err)
 
     def add(self, it, b):
+        source, pid, token = self.src.currentText(), it["id"], self.token
         if it.get("external") and not self.win.ask(T("external_install_ask"), T("install")):
             QDesktopServices.openUrl(QUrl(it["external"]))
             return
-        try:
-            self.win.app.modpack_install({"source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
-            b.setEnabled(False)
-            b.setText(T("adding"))
-            self.win.toast(T("installing_pack"), "")
-        except Exception as e:  # noqa
+        b.setEnabled(False)
+        b.setText(T("searching"))
+        def reset_button():
+            try:
+                b.setEnabled(True)
+                b.setText(T("install"))
+                return True
+            except RuntimeError:
+                return False
+        def failed(e):
+            reset_button()
             self.win.toast(str(e), "err")
+        def choose(versions):
+            if not reset_button() or self.token != token or self.src.currentText() != source:
+                return
+            if not versions:
+                self.win.toast(T("nothing_found"), "err")
+                return
+            labels = ["%s · %s · %s [%s]" % (v["name"], v["type"], v["mc"] or "—", v["id"]) for v in versions]
+            label, ok = QInputDialog.getItem(self, it.get("title", ""), T("pack_select_version"), labels, 0, False)
+            if not ok:
+                return
+            try:
+                self.win.app.modpack_install({"source": source, "id": pid, "title": it.get("title", ""),
+                                              "version_id": versions[labels.index(label)]["id"]})
+                b.setEnabled(False)
+                b.setText(T("adding"))
+                self.win.toast(T("installing_pack"), "")
+            except Exception as e:
+                failed(e)
+        run_async(lambda: self.win.app.modpack_versions(source, pid), choose, failed)
 
 
 class MainWindow(QMainWindow):
@@ -3067,6 +3113,12 @@ class MainWindow(QMainWindow):
                 return
         if self.guard(lambda: self.app.play(name, join)) is not None:
             self.toast(T("preparing", name), "")
+
+    def import_folder_dialog(self):
+        p = QFileDialog.getExistingDirectory(self, T("import_instance_folder"))
+        if p and self.ask(T("import_instance_folder_ask"), T("import")):
+            if self.guard(lambda: self.app.import_instance_folder(p)) is not None:
+                self.toast(T("importing"), "")
 
     def import_dialog(self):
         p, _ = QFileDialog.getOpenFileName(self, T("import"), "", T("import_filter") + " (*.mrpack *.zip)")

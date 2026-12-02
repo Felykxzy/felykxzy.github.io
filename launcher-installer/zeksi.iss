@@ -10,7 +10,7 @@ AppId=Torchlight
 DefaultDirName={localappdata}\Programs\Torchlight
 DefaultGroupName=Zexora
 #endif
-AppVersion=2.0.3
+AppVersion=2.1.0
 AppPublisher=Zexora
 PrivilegesRequired=lowest
 OutputDir=..\installer-out

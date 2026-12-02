@@ -539,7 +539,7 @@ def read_mod_archive(z, depth=0, budget=None):
         for d in q.get("depends") or []:
             if isinstance(d, str):
                 deps.append(d)
-            elif isinstance(d, dict) and not d.get("optional"):
+            elif isinstance(d, dict) and not d.get("optional") and not d.get("unless"):
                 deps.append(d.get("id", ""))
         prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
         info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
@@ -553,7 +553,7 @@ def read_mod_archive(z, depth=0, budget=None):
                 for h, kv in bl:
                     if h.startswith("dependencies") and kv.get("modId"):
                         req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
-                        if req and kv["modId"] not in SYSTEM_IDS:
+                        if req and kv["modId"] not in SYSTEM_IDS and kv.get("side", "BOTH").upper() != "SERVER":
                             deps.append(kv["modId"])
                 if mods:
                     info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,

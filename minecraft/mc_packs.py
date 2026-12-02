@@ -444,7 +444,7 @@ def prepare_pack_upgrade(I, name, staged, new_name, metadata, cancel=lambda: Non
     cancel()
     return candidate
 
-def external_client_pack(I, net, source, pid, title, log):
+def external_client_pack(I, net, source, pid, title, log, version_id=None):
     """Install only supported, checksum-verified public client pack formats."""
     import hashlib
     import urllib.parse
@@ -472,10 +472,14 @@ def external_client_pack(I, net, source, pid, title, log):
             raise C.LauncherError("Некорректный ID FTB.")
         base = "https://api.feed-the-beast.com/v1/modpacks/public/modpack/" + pid
         pack = get_manifest(base)
-        versions = [v for v in pack.get("versions", []) if str(v.get("id", "")).isdigit() and not v.get("private") and str(v.get("type", "")).lower() == "release"]
-        if not versions:
-            raise C.LauncherError("FTB: нет доступной стабильной версии.")
-        v = max(versions, key=lambda row: (int(row.get("updated") or 0), int(row["id"])))
+        versions = [v for v in pack.get("versions", []) if str(v.get("id", "")).isdigit() and not v.get("private")]
+        if version_id:
+            v = next((v for v in versions if str(v["id"]) == version_id), None)
+        else:
+            stable = [v for v in versions if str(v.get("type", "")).lower() == "release"]
+            v = max(stable, key=lambda row: (int(row.get("updated") or 0), int(row["id"]))) if stable else None
+        if not v:
+            raise C.LauncherError("FTB: выбранная публичная версия недоступна.")
         manifest = get_manifest(base + "/" + str(v["id"]))
         targets = manifest.get("targets", [])
         mc = next((t.get("version") for t in targets if t.get("type") == "game" and t.get("name") == "minecraft"), None)
@@ -521,9 +525,12 @@ def external_client_pack(I, net, source, pid, title, log):
             raise C.LauncherError("Некорректный ID ATLauncher.")
         pack = get_manifest("https://api.atlauncher.com/v1/pack/" + pid).get("data", {})
         versions = pack.get("versions", [])
-        version = next((str(v.get("version")) for v in versions if v.get("recommended") and v.get("version")), "")
-        if not version:
-            raise C.LauncherError("ATLauncher: нет рекомендованной версии.")
+        if version_id:
+            version = next((str(v.get("version")) for v in versions if str(v.get("version")) == version_id), "")
+        else:
+            version = next((str(v.get("version")) for v in versions if v.get("recommended") and v.get("version")), "")
+        if not version or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", version):
+            raise C.LauncherError("ATLauncher: выбранная версия недоступна.")
         cdn = "https://download.nodecdn.net/containers/atl/"
         base = cdn + "packs/" + urllib.parse.quote(pid, safe="") + "/versions/" + urllib.parse.quote(version, safe="") + "/"
         manifest = get_manifest(base + "Configs.json")
@@ -587,7 +594,7 @@ def external_client_pack(I, net, source, pid, title, log):
             raise C.LauncherError("Technic: поддерживаются только Solder-сборки с проверяемыми архивами. Остальные импортируй вручную.")
         base = solder.rstrip("/") + "/modpack/" + pid
         info = get_manifest(base)
-        version = str(info.get("recommended") or "")
+        version = version_id or str(info.get("recommended") or "")
         if not version or version not in info.get("builds", []):
             raise C.LauncherError("Technic: нет рекомендованной версии.")
         manifest = get_manifest(base + "/" + urllib.parse.quote(version, safe=""))
@@ -645,4 +652,113 @@ def external_client_pack(I, net, source, pid, title, log):
         return name
 
     raise C.LauncherError("Неизвестный каталог.")
+
+def external_pack_versions(net, source, pid):
+    """List public versions without downloading files; exact ID is checked again at install."""
+    def row(vid, label, kind, mc=""):
+        return {"id": str(vid), "name": str(label or vid), "type": str(kind or "unknown"), "mc": str(mc or ""), "date": ""}
+    if source == "FTB":
+        if not pid.isdigit():
+            raise C.LauncherError("Некорректный ID FTB.")
+        pack = net.json("https://api.feed-the-beast.com/v1/modpacks/public/modpack/" + pid)
+        versions = [v for v in pack.get("versions", []) if not v.get("private") and str(v.get("id", "")).isdigit()]
+        versions.sort(key=lambda v: (str(v.get("type", "")).lower() == "release", int(v.get("updated") or 0)), reverse=True)
+        return [row(v["id"], v.get("name"), v.get("type")) for v in versions][:200]
+    if source == "ATLauncher":
+        pack = net.json("https://api.atlauncher.com/v1/pack/" + pid).get("data", {})
+        versions = [v for v in pack.get("versions", []) if isinstance(v.get("version"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", v["version"])]
+        versions.sort(key=lambda v: bool(v.get("recommended")), reverse=True)
+        return [row(v["version"], v["version"], "recommended" if v.get("recommended") else "other", v.get("minecraft")) for v in versions][:200]
+    if source == "Technic":
+        pack = net.json("https://api.technicpack.net/modpack/" + pid + "?build=multimc")
+        solder = pack.get("solder")
+        if not isinstance(solder, str) or not solder.startswith("https://"):
+            raise C.LauncherError("Technic: поддерживаются только проверяемые Solder-сборки.")
+        C.check_url(solder)
+        info = net.json(solder.rstrip("/") + "/modpack/" + pid)
+        builds = [v for v in info.get("builds", []) if isinstance(v, str) and 0 < len(v) <= 128 and not any(c in v for c in "/\\")]
+        recommended = info.get("recommended")
+        builds.sort(key=lambda v: v == recommended, reverse=True)
+        return [row(v, v, "recommended" if v == recommended else "other", pack.get("minecraft")) for v in builds][:200]
+    raise C.LauncherError("Неизвестный каталог.")
+
+
+def import_prism_folder(path, I, net, log):
+    """Import a local Prism/MultiMC instance; copy game data, never account files or launch hooks."""
+    root = os.path.abspath(path)
+    if os.path.islink(root) or not os.path.isdir(root):
+        raise C.LauncherError("Выбери обычную папку экземпляра.")
+    manifest = os.path.join(root, "mmc-pack.json")
+    if not os.path.isfile(manifest) or os.path.islink(manifest) or os.path.getsize(manifest) > 1024 * 1024:
+        raise C.LauncherError("Не найден корректный mmc-pack.json.")
+    with open(manifest, encoding="utf-8-sig") as fh:
+        data = json.load(fh)
+    mc, loader, pin = None, "vanilla", None
+    reverse = {v: k for k, v in P.LOADER_UID.items()}
+    seen = set()
+    for component in data.get("components", []):
+        uid, version = component.get("uid"), component.get("version")
+        if uid in seen:
+            raise C.LauncherError("Повторяющийся компонент экземпляра.")
+        seen.add(uid)
+        if uid == "net.minecraft":
+            mc = version
+        elif uid in reverse:
+            if loader != "vanilla":
+                raise C.LauncherError("Несколько загрузчиков в экземпляре.")
+            loader, pin = reverse[uid], version
+        elif uid not in ("org.lwjgl", "org.lwjgl3", "net.fabricmc.intermediary", "org.quiltmc.hashed"):
+            raise C.LauncherError("Неподдерживаемый компонент: " + str(uid))
+    if not mc or (loader != "vanilla" and not pin):
+        raise C.LauncherError("Не указана версия игры или загрузчика.")
+    source = next((os.path.join(root, part) for part in (".minecraft", "minecraft") if os.path.isdir(os.path.join(root, part))), None)
+    if not source:
+        raise C.LauncherError("Не найдена игровая папка экземпляра.")
+    name = I.create(os.path.basename(root), mc, loader, loader_version=pin)
+    target = I.game_dir(name)
+    cancel = getattr(net, "check_cancel", lambda: None)
+    # Import only game data, omit caches, logs and launcher-specific credentials.
+    allowed_dirs = set(EXPORT_DIRS) | {"saves", "screenshots", "defaultconfigs", "datapacks"}
+    allowed_files = set(EXPORT_FILES)
+    total, count, folded = 0, 0, set()
+    import stat
+    def ordinary(p):
+        st = os.lstat(p)
+        if os.path.islink(p) or getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            raise C.LauncherError("Ссылки в импортируемой папке не поддерживаются.")
+        return st
+    ordinary(root)
+    ordinary(source)
+    for directory, dirs, files in os.walk(source, followlinks=False):
+        if directory == source:
+            dirs[:] = [d for d in dirs if d in allowed_dirs]
+            files = [fn for fn in files if fn in allowed_files]
+        for fn in dirs + files:
+            ordinary(os.path.join(directory, fn))
+        for fn in files:
+            cancel()
+            src = os.path.join(directory, fn)
+            st = ordinary(src)
+            if not stat.S_ISREG(st.st_mode):
+                raise C.LauncherError("Необычный файл в экземпляре.")
+            rel = os.path.relpath(src, source).replace(os.sep, "/")
+            if rel.casefold() in folded:
+                raise C.LauncherError("Повторяющийся путь в экземпляре.")
+            folded.add(rel.casefold())
+            total += st.st_size
+            count += 1
+            if total > MAX_UNPACKED or count > MAX_FILES:
+                raise C.LauncherError("Импортируемая папка слишком большая.")
+            dst = safe_path(target, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(src, "rb") as inp, open(dst, "xb") as out:
+                while True:
+                    cancel()
+                    chunk = inp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+    _record(I, name, [{"filename": fn, "title": _title(fn), "src": ""} for fn in I.mods(name)])
+    log("Импортировано файлов: %d. Исходный экземпляр не изменён." % count)
+    return name
 

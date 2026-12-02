@@ -601,3 +601,41 @@ with tempfile.TemporaryDirectory() as td:
     assert app.mod_restore_points(n)
     assert not app.updates[n]
 print("Locked dependency protection and CurseForge update verified")
+
+# 2.1.0: exact pack version selection, no silent substitution, and local folder import.
+with tempfile.TemporaryDirectory() as td:
+    import mc_packs as K
+    idx = {"formatVersion": 1, "game":"minecraft", "name":"Version fixture", "files": [],
+           "dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.0"}}
+    old = jar({"modrinth.index.json":json.dumps(dict(idx, versionId="old"))})
+    new = jar({"modrinth.index.json":json.dumps(dict(idx, versionId="new"))})
+    routes = {"/project/fixture/version":[dict(ver("new.mrpack",new),id="new",date_published="2026-02-01T00:00:00Z"),
+                                          dict(ver("old.mrpack",old),id="old",date_published="2026-01-01T00:00:00Z")]}
+    app=Z.App(root=os.path.join(td,"launcher"),net_factory=lambda:Net(routes,{"https://x/old.mrpack":old,"https://x/new.mrpack":new}))
+    assert [v["id"] for v in app.modpack_versions("Modrinth","fixture")]==["new","old"]
+    app.modpack_install({"source":"Modrinth","id":"fixture","version_id":"old"})
+    wait_idle(app)
+    n=app.I.list()[0]["name"]
+    assert app.meta(n)["pack_origin"]["version"]=="old"
+    assert [v["id"] for v in app.modpack_update_preview(n)["versions"]]==["new"]
+    app.modpack_install({"source":"Modrinth","id":"fixture","version_id":"missing"})
+    wait_idle(app)
+    assert len(app.I.list())==1
+    source=os.path.join(td,"Prism fixture")
+    gd=os.path.join(source,".minecraft")
+    os.makedirs(os.path.join(gd,"mods"))
+    os.makedirs(os.path.join(gd,"saves","World"))
+    with open(os.path.join(source,"mmc-pack.json"),"w",encoding="utf-8") as fh:
+        json.dump({"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.0"}]},fh)
+    with open(os.path.join(gd,"mods","fixture.jar"),"wb") as fh:fh.write(fabric("fixture"))
+    with open(os.path.join(gd,"saves","World","marker.txt"),"w") as fh:fh.write("world")
+    with open(os.path.join(gd,"account-secret.txt"),"w") as fh:fh.write("must not copy")
+    app.import_instance_folder(source)
+    wait_idle(app)
+    imported=app.I.game_dir("Prism fixture")
+    assert os.path.isfile(os.path.join(imported,"mods","fixture.jar"))
+    assert os.path.isfile(os.path.join(imported,"saves","World","marker.txt"))
+    assert not os.path.exists(os.path.join(imported,"account-secret.txt"))
+    assert os.path.isfile(os.path.join(gd,"mods","fixture.jar"))
+print("Exact pack version selection, update preview and Prism folder import verified")
+

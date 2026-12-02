@@ -32,3 +32,10 @@ Record OS/version, release commit, outcome and redacted logs. Do not share token
 - [ ] Diagnose an immediate Java process failure without showing credentials.
 - [ ] Review Qt and Minecraft screenshot artifacts on a phone.
 - [ ] Verify main menu, a real singleplayer world, and authorized Microsoft login separately.
+
+## 2.1.0 — Modpack Update (pending)
+
+- [ ] Choose an older and newer public version in each supported catalog; ensure exact version is installed and unavailable versions fail without substitution.
+- [ ] Inspect update preview, cancel, then choose a newer version; confirm backup and protected worlds.
+- [ ] Import a closed Prism/MultiMC instance directory; verify source unchanged and worlds/mods copied; reject links and unsupported components.
+- [ ] Verify server-only and conditional dependencies do not appear as unconditional missing client mods.

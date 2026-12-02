@@ -1,4 +1,12 @@
-# Zexora Launcher 2.0.3
+# Zexora Launcher 2.1.0
+
+### 2.1.0 — Modpack Update
+- Select exact public modpack versions from Modrinth, CurseForge, FTB, ATLauncher and Technic Solder. CurseForge requires an authorized API key. External installation remains experimental and unsupported formats are rejected.
+- Select a newer version before updating; preview current version and count of changed/deleted original files. Exact file-level merge validation is still performed at installation; this is not a complete file diff.
+- Import a selected Prism/MultiMC instance directory without an archive, retaining game data and ignoring launcher account files/custom components. Close the source game first.
+- Ignore known server-only Forge dependencies and conditional Quilt dependencies in basic repair suggestions.
+- AI service unchanged; AutoTest remains enabled.
+
 
 ### 2.0.3 — Stability Update
 - Cached downloads must match both expected size and SHA-1; bounded downloads of unknown size and more responsive cancellation.
