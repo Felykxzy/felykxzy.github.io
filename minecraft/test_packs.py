@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as td:
             assert False, rel
         except C.LauncherError:
             pass
-    assert K.safe_path(td, "mods/good.jar") == os.path.join(td, "mods", "good.jar")
+    assert os.path.normcase(K.safe_path(td, "mods/good.jar")) == os.path.normcase(os.path.realpath(os.path.join(td, "mods", "good.jar")))
     p = os.path.join(td, "x.jar")
     try:
         K._fetch_many(Net(), [(p, lambda: MOD), (p, lambda: MODB)], log)

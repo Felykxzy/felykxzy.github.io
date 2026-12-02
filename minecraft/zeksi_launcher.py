@@ -94,7 +94,7 @@ def add_one_mod(I, net, name, source, item, log, version_id=None, replace_file=N
     return [m["title"] for m in b.mods]
 
 
-def install_mod_transaction(I, name, builder, instance, source, pid, replace_file=None):
+def install_mod_transaction(I, name, builder, instance, source, pid, replace_file=None, required_dep=None):
     """Stage the candidate files; reject newly introduced Fabric errors; keep rollback copies."""
     import json
     import shutil
@@ -120,6 +120,15 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
     baseline = X.fabric_preflight(md, old_enabled, minecraft=instance["mc"], loader_version=instance.get("loader_version")) if instance["loader"] == "fabric" else []
     def signatures(issues):
         return {(i["kind"], i["mod"], i["target"], i["required"]) for i in issues if i["kind"] != "conflicts"}
+    from mc_packs import safe_path
+    # Validate every provider filename BEFORE handing it to the downloader.
+    candidate_names = [m["filename"] for m in builder.mods]
+    if not candidate_names or len({n.casefold() for n in candidate_names}) != len(candidate_names):
+        raise C.LauncherError("Нет файлов мода или повторяются их имена.")
+    for fn in candidate_names:
+        if not valid_file(fn) or not fn.lower().endswith(".jar"):
+            raise C.LauncherError("Некорректное имя файла мода.")
+        safe_path(md, fn)
     with tempfile.TemporaryDirectory(prefix=".mod-stage-", dir=I.path(name)) as stage:
         target = os.path.join(stage, "mods")
         os.makedirs(target)
@@ -147,6 +156,17 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
                 remove.add(fn)
         if replace_file:
             remove.add(replace_file)
+        if required_dep:
+            # Repair is additive: never replace, enable, or downgrade an existing mod.
+            for fn in sorted(remove):
+                if fn not in newfiles or fn not in old_enabled:
+                    raise C.LauncherError("Исправление требует замены установленного мода: " + fn)
+                with open(os.path.join(md, fn), "rb") as f:
+                    ok, _ = P.check_bytes(f.read(), newfiles[fn])
+                if not ok:
+                    raise C.LauncherError("Исправление требует другой версии: " + fn)
+                del newfiles[fn]
+            remove.clear()
         # Keep disabled replacements disabled; dependencies remain enabled.
         disabled = bool(replace_file and replace_file.endswith(".disabled"))
         names = {fn: fn + ".disabled" if disabled and m.get("src") == source and str(m.get("pid")) == pid else fn
@@ -164,6 +184,17 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
                 raise C.LauncherError("Некорректный файл мода.")
             if dest.endswith(".jar"):
                 shutil.copy2(os.path.join(target, fn), os.path.join(proposed, dest))
+        if required_dep:
+            supplied = set()
+            for fn in newfiles:
+                info = X.read_mod(os.path.join(target, fn))
+                if info:
+                    supplied.update([info["id"]] + info["provides"])
+            if required_dep not in supplied:
+                raise C.LauncherError("Скачанный мод не содержит зависимость: " + required_dep)
+            graph = X.mod_graph(proposed, sorted(os.listdir(proposed)))
+            if any(required_dep in g["missing"] for g in graph.values()):
+                raise C.LauncherError("Зависимость всё ещё отсутствует: " + required_dep)
         if instance["loader"] == "fabric":
             after = X.fabric_preflight(proposed, os.listdir(proposed), minecraft=instance["mc"], loader_version=instance.get("loader_version"))
             introduced = signatures(after) - signatures(baseline)

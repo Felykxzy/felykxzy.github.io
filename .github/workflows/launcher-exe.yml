@@ -117,7 +117,7 @@ jobs:
           path: out/*
 
   dev-release:
-    needs: [build]
+    needs: [build, unix]
     if: github.ref == 'refs/heads/torchlight-dev'
     runs-on: ubuntu-latest
     permissions:

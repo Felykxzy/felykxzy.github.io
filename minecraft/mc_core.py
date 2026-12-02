@@ -760,7 +760,11 @@ class Launcher:
                     major = int(match.group(1))
                     if (minimum and major < minimum) or not all(X.fabric_version_matches(str(major), rule) is True for _, rule in rules):
                         continue
-                    candidate = self.ensure_java({"javaVersion": {"component": component, "majorVersion": major}})
+                    try:
+                        candidate = self.ensure_java({"javaVersion": {"component": component, "majorVersion": major}})
+                    except LauncherError as e:
+                        self.log("Не удалось установить %s: %s" % (component, e))
+                        continue
                     if compatible(candidate):
                         self.log("Подобрана Java из каталога Mojang: %s" % major)
                         return candidate
@@ -798,10 +802,13 @@ class Launcher:
                         return p
         except Exception as e:
             self.log("Java от Mojang не скачалась (%s), пробую ту, что в системе" % e)
-        sysj = shutil.which("java")
-        if sysj:
-            return sysj
-        raise LauncherError("Не нашёл Java и не смог скачать. Проверь интернет и попробуй ещё раз.")
+        required = int(jv.get("majorVersion") or 8)
+        # An exact major is safest for older Minecraft and loader releases.
+        for candidate in self.java_candidates():
+            if java_major(candidate) == required:
+                self.log("Найдена локальная Java %d: %s" % (required, candidate))
+                return candidate
+        raise LauncherError("Не нашёл Java %d и не смог скачать. Установи нужную версию Java или проверь интернет." % required)
 
     def install(self, mc, loader=None, game_dir=None, java_path=None, loader_version=None):
         """Скачивает всё нужное для запуска. Возвращает описание установки."""

@@ -323,3 +323,36 @@ with tempfile.TemporaryDirectory() as td:
     assert all(t["status"] == "done" for t in app.events(0)["tasks"])
     assert not any(n.startswith(".zexora-stage-") for n in os.listdir(app.I.dir))
 print("Stress: 3 concurrent imports of 150 synthetic mods each, 450 files, zero missing dependencies")
+
+# A dependency repair must not silently install an incompatible library.
+with tempfile.TemporaryDirectory() as td:
+    parent = fabric("parent", ["needed"])
+    bad = jar({"fabric.mod.json": json.dumps({"id":"needed","version":"2","breaks":{"parent":"*"}})})
+    good = fabric("needed")
+    routes = {"/project/needed/version": [ver("bad.jar",bad)],
+              "/search": {"hits":[{"project_id":"good-project","title":"Good Library"}]},
+              "/project/good-project/version": [ver("good.jar",good)]}
+    net = Net(routes, {"https://x/bad.jar":bad,"https://x/good.jar":good})
+    app = Z.App(root=td, net_factory=lambda:net)
+    n = app.I.create("Safe repair","1.21.1","fabric")
+    md = app.I.mods_dir(n)
+    with open(os.path.join(md,"parent.jar"),"wb") as f:
+        f.write(parent)
+    app.install_missing(n)
+    wait_idle(app)
+    assert app.I.mods(n)==["good.jar","parent.jar"], (app.I.mods(n),app.events(0)["lines"])
+    assert not app.preflight(n)
+print("Repair rejects incompatible dependency and tries a safe candidate")
+
+# System Java fallback must match the required major, not merely be on PATH.
+with tempfile.TemporaryDirectory() as td:
+    L = C.Launcher(root=td, fetch=lambda u: (_ for _ in ()).throw(IOError("offline")),retry_wait=0,log=lambda _:None)
+    with patch.object(L,"java_candidates",return_value=iter(["j8","j21"])), patch("mc_core.java_major",side_effect=lambda p:{"j8":8,"j21":21}[p]):
+        assert L.ensure_java({"javaVersion":{"component":"java-runtime-delta","majorVersion":21}})=="j21"
+    with patch.object(L,"java_candidates",return_value=iter(["j8"])), patch("mc_core.java_major",return_value=8):
+        try:
+            L.ensure_java({"javaVersion":{"component":"java-runtime-delta","majorVersion":21}})
+            assert False
+        except C.LauncherError as e:
+            assert "Java 21" in str(e)
+print("Java fallback selects the required major")

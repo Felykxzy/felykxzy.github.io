@@ -555,6 +555,8 @@ class App:
             raise C.LauncherError("Сначала закрой игру.")
 
         def fn():
+            self._ensure_mutable(name)
+            m = self.meta(name)
             found = 0
             aliases = {"mixinextras": ["MixinExtras"], "xaerolib": ["XaeroLib", "Xaero's Library"],
                        "lambdynlights_api": ["LambDynamicLights"], "yumi_mc_core": ["Yumi Minecraft Libraries"],
@@ -607,20 +609,6 @@ class App:
                         except Exception as e:
                             self.log("  Modrinth metadata: %s" % e)
 
-            def verified(builder, dep):
-                if not builder.mods or builder.manual:
-                    return False
-                supplied = set()
-                for mod in builder.mods:
-                    data, err = builder._fetch(mod)
-                    if data is None:
-                        return False
-                    with zipfile.ZipFile(io.BytesIO(data)) as jar:
-                        info = X.read_mod_archive(jar)
-                    if info:
-                        supplied.update([info["id"]] + info["provides"])
-                return dep in supplied
-
             def candidates(dep):
                 yield from parent_candidates(dep)
                 queries = list(dict.fromkeys([dep] + aliases.get(dep, []) + [dep.replace("_", "-"), dep.replace("_", " ").replace("-", " ")]))
@@ -672,34 +660,14 @@ class App:
                 self.log("Ищу зависимость %s (Modrinth / CurseForge)" % dep)
                 for b in candidates(dep):
                     try:
-                        if not verified(b, dep):
-                            continue
-                        # Do not install a second version of a mod already present.
-                        existing = {}
-                        for fn_ in self.I.mods(name):
-                            info = X.read_mod(os.path.join(self.I.mods_dir(name), fn_))
-                            if info and info["id"]:
-                                existing[info["id"]] = fn_
-                        conflict = False
-                        for mod in b.mods:
-                            data, err = b._fetch(mod)
-                            if data is None:
-                                conflict = True
-                                break
-                            with zipfile.ZipFile(io.BytesIO(data)) as jar:
-                                info = X.read_mod_archive(jar)
-                            if info and info["id"] in existing and existing[info["id"]] != mod["filename"]:
-                                conflict = True
-                                break
-                        if conflict:
-                            continue
-                        b.install_to(self.I.game_dir(name))
-                        if not b.bad:
-                            ZL.record_meta(self.I, name, b.mods)
-                            if dep not in self.missing_deps(name):
-                                found += 1
-                                pending.extend(d for d in self.missing_deps(name) if d not in attempted and d not in pending)
-                                break
+                        # Download and check once in a temporary directory. Commit only if the
+                        # required ID is supplied and no new hard Fabric issues are introduced.
+                        self._ensure_mutable(name)
+                        ZL.install_mod_transaction(self.I, name, b, m, "", "", required_dep=dep)
+                        if dep not in self.missing_deps(name):
+                            found += 1
+                            pending.extend(d for d in self.missing_deps(name) if d not in attempted and d not in pending)
+                            break
                     except Exception as e:
                         self.log("  ! %s: %s" % (dep, e))
             lost = self.missing_deps(name)
