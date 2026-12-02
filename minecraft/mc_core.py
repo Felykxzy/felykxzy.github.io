@@ -50,7 +50,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "2.0.0-rc.1"
+LAUNCHER_VERSION = "2.0.0-rc.2"
 NO_WINDOW = 0x08000000
 
 
@@ -298,6 +298,8 @@ class MicrosoftAuth:
                                                           "refresh_token": refresh_token, "scope": "XboxLive.signin offline_access"})
         if st != 200 or "access_token" not in d:
             raise LauncherError("Вход устарел, нажми «Войти через Microsoft» заново.")
+        if not d.get("refresh_token"):
+            d["refresh_token"] = refresh_token
         return self.finish(d)
 
     def finish(self, tok):
@@ -743,6 +745,40 @@ class Launcher:
                     seen.add(key)
                     yield path
 
+    def java_inventory(self):
+        """Discover and test installed JVMs without launching Minecraft."""
+        out = []
+        managed_root = os.path.normcase(os.path.realpath(self.runtime_dir))
+        for path in self.java_candidates():
+            real = os.path.normcase(os.path.realpath(path))
+            try:
+                managed = os.path.commonpath([managed_root, real]) == managed_root
+            except ValueError:
+                managed = False
+            out.append({"path": path, "major": java_major(path), "managed": managed})
+        return sorted(out, key=lambda j: (j["major"] is None, -(j["major"] or 0), j["path"]))
+
+    def java_catalog(self):
+        catalog = self.get_json(JAVA_ALL).get(self.java_platform()) or {}
+        out = []
+        for component, entries in catalog.items():
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", component) or not entries:
+                continue
+            version = str((entries[0].get("version") or {}).get("name", ""))
+            m = re.match(r"(?:1\\.)?(\\d+)", version)
+            if m:
+                out.append({"component": component, "version": version, "major": int(m.group(1))})
+        return sorted(out, key=lambda j: (-j["major"], j["component"]))
+
+    def install_java_component(self, component):
+        entry = next((j for j in self.java_catalog() if j["component"] == component), None)
+        if not entry:
+            raise LauncherError("Java недоступна для этой платформы.")
+        path = self.ensure_java({"javaVersion": {"component": component, "majorVersion": entry["major"]}})
+        if java_major(path) != entry["major"]:
+            raise LauncherError("Установленная Java не прошла проверку версии.")
+        return path
+
     def compatible_java(self, ver, rules, selected, allow_switch=True):
         """Choose a Java satisfying declared Fabric predicates and Minecraft minimum.
         Prefer the game's default, then discovered compatible local installations.
@@ -861,6 +897,10 @@ class Launcher:
         if java_path:
             if not os.path.isfile(java_path):
                 raise LauncherError("Java не найдена по пути из настроек: " + java_path)
+            major = java_major(java_path)
+            minimum = int((ver.get("javaVersion") or {}).get("majorVersion") or 8)
+            if major is None or major < minimum:
+                raise LauncherError("Выбранная Java несовместима: требуется Java %d или новее." % minimum)
             java = java_path
         else:
             java = self.ensure_java(ver)
@@ -941,7 +981,11 @@ class Launcher:
             def pump():
                 for line in iter(proc.stdout.readline, b""):
                     try:
-                        on_line(line.decode("utf-8", "replace").rstrip())
+                        text = line.decode("utf-8", "replace").rstrip()
+                        for secret in (account.get("token"), account.get("refresh")):
+                            if account.get("type") == "microsoft" and secret:
+                                text = text.replace(secret, "[REDACTED]")
+                        on_line(text)
                     except Exception:
                         pass
             threading.Thread(target=pump, daemon=True).start()

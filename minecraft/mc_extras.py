@@ -501,6 +501,25 @@ def _toml_blocks(text):
     return blocks
 
 
+def read_fabric_json(z, member="fabric.mod.json"):
+    """Accept raw control characters inside strings seen in real Fabric mods.
+    Invalid structure, UTF-8 and required fields are still rejected.
+    """
+    meta = z.getinfo(member) if isinstance(member, str) else member
+    if meta.file_size > 1024 * 1024:
+        raise ValueError("Метаданные превышают допустимый размер")
+    raw = z.read(meta).decode("utf-8-sig")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        if not exc.msg.startswith("Invalid control character"):
+            raise
+        data = json.loads(raw, strict=False)
+    if not isinstance(data, dict):
+        raise ValueError("Некорректный объект fabric.mod.json")
+    return data
+
+
 def read_mod_archive(z, depth=0, budget=None):
     """Read loader metadata, including declared bundled JARs (Fabric/Quilt)."""
     import io
@@ -510,7 +529,7 @@ def read_mod_archive(z, depth=0, budget=None):
     info = None
     names = set(z.namelist())
     if "fabric.mod.json" in names:
-        j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
+        j = read_fabric_json(z)
         deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
         prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
         info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
@@ -547,7 +566,7 @@ def read_mod_archive(z, depth=0, budget=None):
     for manifest in ("fabric.mod.json", "quilt.mod.json"):
         if manifest not in names:
             continue
-        data = json.loads(z.read(manifest).decode("utf-8-sig"))
+        data = read_fabric_json(z) if manifest == "fabric.mod.json" else json.loads(z.read(manifest).decode("utf-8-sig"))
         entries = data.get("jars", []) if manifest == "fabric.mod.json" else data.get("quilt_loader", {}).get("jars", [])
         for entry in entries:
             path = entry if isinstance(entry, str) else entry.get("file", "") if isinstance(entry, dict) else ""
@@ -691,7 +710,7 @@ def fabric_manifests(mods_dir, files, errors=None):
             if metadata.file_size > 1024 * 1024:
                 invalid(owner, "Метаданные превышают допустимый размер")
                 return
-            j = json.loads(z.read(metadata).decode("utf-8-sig"))
+            j = read_fabric_json(z, metadata)
             if not isinstance(j, dict) or not isinstance(j.get("id"), str) or not j["id"]:
                 raise ValueError("Некорректный ID мода")
             if not isinstance(j.get("version"), str) or not j["version"]:

@@ -86,7 +86,7 @@ def check(fetch=None, build=None, suffix=None, branch=None):
         url = a["browser_download_url"]
         if dev and not url.startswith("https://github.com/" + REPO + "/releases/download/" + rel["tag_name"] + "/"):
             return None
-        return {"build": target, "url": url, "name": a["name"], "size": a.get("size", 0), "digest": a.get("digest"), "auto": suf == "Setup.exe"}
+        return {"build": target, "url": url, "page": rel.get("html_url") or ("https://github.com/" + REPO + "/releases/tag/" + rel["tag_name"] if dev else PAGE), "name": a["name"], "size": a.get("size", 0), "digest": a.get("digest"), "auto": suf == "Setup.exe"}
     except Exception:
         return None
 

@@ -370,3 +370,23 @@ with tempfile.TemporaryDirectory() as td:
     with patch.object(C,"is_prerelease",return_value=True), patch.dict(os.environ,{"ZEKSI_ROOT":""}):
         assert "preview" in C.default_root().lower()
 print("Settings and preview application data isolated")
+
+# Real-world Fabric descriptions may contain literal newlines in JSON strings.
+with tempfile.TemporaryDirectory() as td:
+    raw = '{"id":"lib","version":"1","description":"first' + chr(10) + 'second"}'
+    with open(os.path.join(td,"lib.jar"),"wb") as f:
+        f.write(jar({"fabric.mod.json":raw}))
+    assert X.read_mod(os.path.join(td,"lib.jar"))["id"] == "lib"
+    assert X.fabric_preflight(td,["lib.jar"]) == []
+    with open(os.path.join(td,"broken.jar"),"wb") as f:
+        f.write(jar({"fabric.mod.json":'{"id":"broken","version":'}))
+    assert any(i["kind"]=="invalid" for i in X.fabric_preflight(td,["broken.jar"]))
+print("Fabric literal newline compatibility, invalid structure still rejected")
+
+with tempfile.TemporaryDirectory() as td:
+    L = C.Launcher(root=td)
+    with patch.object(L,"java_candidates",return_value=iter(["j8","j21","bad"])), patch("mc_core.java_major",side_effect=lambda p:{"j8":8,"j21":21}.get(p)):
+        assert [v["major"] for v in L.java_inventory()]==[21,8,None]
+    with patch.object(L,"get_json",return_value={L.java_platform():{"runtime-a":[{"version":{"name":"21.0.5"}}]}}):
+        assert L.java_catalog()==[{"component":"runtime-a","version":"21.0.5","major":21}]
+print("Java discovery and catalog verified")

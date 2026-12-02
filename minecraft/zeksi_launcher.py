@@ -16,8 +16,14 @@ def refresh_account(accounts, auth):
     acc = accounts.current()
     if not acc:
         raise C.LauncherError("Сначала добавь игрока: ник для офлайн или вход через Microsoft.")
-    if acc["type"] == "microsoft" and acc.get("expires", 0) < time.time():
-        new = auth.refresh(acc.get("refresh", ""))
+    if acc["type"] == "microsoft" and (not acc.get("token") or acc.get("expires", 0) < time.time()):
+        if not auth or not acc.get("refresh"):
+            raise C.LauncherError("Вход Microsoft устарел. Войди заново.")
+        new = auth.refresh(acc["refresh"])
+        if new.get("uuid") != acc.get("uuid"):
+            raise C.LauncherError("Microsoft вернул другой профиль. Войди заново.")
+        if not new.get("refresh"):
+            new["refresh"] = acc["refresh"]
         accounts.add(new)
         return new
     return acc
