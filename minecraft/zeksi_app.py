@@ -335,9 +335,7 @@ class App:
 
     def preflight(self, name):
         m = self.meta(name)
-        if m["loader"] != "fabric":
-            return []
-        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name), minecraft=m["mc"], loader_version=m.get("loader_version"))
+        return X.loader_preflight(self.I.mods_dir(name), self.I.mods(name), m["loader"], minecraft=m["mc"], loader_version=m.get("loader_version"))
 
     def play(self, name, join=None):
         if self.running(name):
