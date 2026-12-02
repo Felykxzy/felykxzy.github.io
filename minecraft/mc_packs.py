@@ -322,3 +322,125 @@ def export_pack(I, L, name, out_path, log, with_worlds=False):
                 n += 1
     log("Сборка упакована: %d файлов" % n)
     return out_path
+
+# Managed-pack upgrades: three-way comparison against a known pristine install.
+# Never infer which files in an older untracked instance belong to a provider.
+def pack_snapshot(root):
+    result, folded = {}, set()
+    root = os.path.abspath(root)
+    if os.path.islink(root):
+        raise C.LauncherError("Символическая ссылка в сборке.")
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            p = os.path.join(directory, name)
+            st = os.lstat(p)
+            import stat
+            if os.path.islink(p) or getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+                raise C.LauncherError("Ссылки в сборке не поддерживаются при обновлении.")
+        for name in files:
+            p = os.path.join(directory, name)
+            if not os.path.isfile(p):
+                raise C.LauncherError("Необычный файл в сборке.")
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            safe_path(root, rel)
+            if rel.casefold() in folded:
+                raise C.LauncherError("Повторяющиеся пути в сборке.")
+            folded.add(rel.casefold())
+            if len(result) >= MAX_FILES:
+                raise C.LauncherError("Слишком много файлов для безопасного обновления.")
+            result[rel] = C.sha1_file(p)
+    return result
+
+
+def pack_upgrade_plan(baseline, current, incoming, locked=()):
+    """Return changes only when the provider and the local user do not overlap."""
+    if not isinstance(baseline, dict) or not all(isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}", v) for k, v in baseline.items()):
+        raise C.LauncherError("Нет надёжного исходного манифеста сборки.")
+    changes, collisions = {}, []
+    locked = {str(n).casefold() for n in locked}
+    for rel in sorted(set(baseline) | set(incoming)):
+        old, now, new = baseline.get(rel), current.get(rel), incoming.get(rel)
+        if old == new or now == new:
+            continue
+        parts = rel.casefold().split("/")
+        protected = parts[0] in ("saves", "screenshots", "backups", "logs", "crash-reports") or parts[0] in ("options.txt", "servers.dat", "servers.dat_old")
+        if protected:
+            if now is None and old is None:
+                # Never add provider worlds or player settings into a live instance.
+                continue
+            continue
+        if parts[0] == "mods" and parts[-1] in locked:
+            collisions.append(rel)
+        elif now != old:
+            collisions.append(rel)
+        else:
+            changes[rel] = new
+    if collisions:
+        raise C.LauncherError("Обновление пересекается с локальными изменениями или заблокированными модами: " + ", ".join(collisions[:8]) + ". Установи новую версию отдельной сборкой.")
+    # On case-sensitive hosts also reject potential collisions on Windows/macOS.
+    final = set(current)
+    for rel, digest in changes.items():
+        if digest is None:
+            final.discard(rel)
+        else:
+            final.add(rel)
+    if len({p.casefold() for p in final}) != len(final):
+        raise C.LauncherError("Обновление создаёт конфликт имён файлов.")
+    return changes
+
+
+def prepare_pack_upgrade(I, name, staged, new_name, metadata, cancel=lambda: None):
+    """Build a complete replacement away from the active instance; old data stays intact."""
+    import shutil
+    old_meta = next((m for m in I.list() if m["name"] == name), None)
+    new_meta = next((m for m in staged.list() if m["name"] == new_name), None)
+    if not old_meta or not new_meta:
+        raise C.LauncherError("Сборка не найдена.")
+    old_root, new_root = I.game_dir(name), staged.game_dir(new_name)
+    baseline = old_meta.get("pack_manifest")
+    current, incoming = pack_snapshot(old_root), pack_snapshot(new_root)
+    changes = pack_upgrade_plan(baseline, current, incoming, old_meta.get("locked_mods") or [])
+    cancel()
+    candidate = os.path.join(staged.dir, ".replacement")
+    # Refuse links anywhere in the instance, including metadata and backup folders.
+    pack_snapshot(I.path(name))
+    shutil.copytree(I.path(name), candidate)
+    gd = os.path.join(candidate, "minecraft")
+    for rel, digest in changes.items():
+        cancel()
+        dest = safe_path(gd, rel)
+        if digest is None:
+            os.remove(dest)
+        else:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(safe_path(new_root, rel), dest)
+    # Check definite loader errors before publication; do not remove any local mods.
+    import mc_extras as X
+    md = os.path.join(gd, "mods")
+    mods = [f for f in os.listdir(md) if f.lower().endswith(".jar") and os.path.isfile(os.path.join(md, f))] if os.path.isdir(md) else []
+    issues = X.loader_preflight(md, mods, new_meta["loader"], minecraft=new_meta["mc"], loader_version=new_meta.get("loader_version"))
+    hard = [i for i in issues if i["kind"] != "conflicts"]
+    if hard:
+        raise C.LauncherError("Новая сборка имеет конфликты: " + "; ".join("%s → %s" % (i["mod"], i["target"]) for i in hard[:8]))
+    def read_meta(root):
+        try:
+            with open(os.path.join(root, "mods-meta.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+    mm = read_meta(candidate)
+    nm = read_meta(staged.path(new_name))
+    for rel in changes:
+        if rel.startswith("mods/") and "/" not in rel[5:]:
+            filename = rel[5:]
+            mm.pop(filename, None)
+            if filename in nm:
+                mm[filename] = nm[filename]
+    C._write_json_atomic(os.path.join(candidate, "mods-meta.json"), mm)
+    old_meta.pop("name", None)
+    old_meta.update(mc=new_meta["mc"], loader=new_meta["loader"], loader_version=new_meta.get("loader_version"),
+                    pack_manifest=incoming, **metadata)
+    C._write_json_atomic(os.path.join(candidate, "instance.json"), old_meta)
+    cancel()
+    return candidate
+
