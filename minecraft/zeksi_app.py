@@ -87,7 +87,7 @@ class App:
     def events(self, since):
         with self.lock:
             return {"lines": [l for l in self.lines if l["id"] > since], "seq": self.seq, "rev": self.rev, "prog": self.prog,
-                    "busy": self.busy, "running": [n for n, p in self.games.items() if p.poll() is None],
+                    "busy": self.busy, "running": [n for n, p in list(self.games.items()) if p.poll() is None],
                     "tasks": [self._task_view(t) for t in list(self._active.values()) + self._pending + self._history]}
 
     # ---- задачи
@@ -291,6 +291,13 @@ class App:
             P.save_cfg(self.cfg, self.cfg_path)
             self.I.update(n, mem=X.suggest_mem(len(self.I.mods(n))))
             issues = self.preflight(n)
+            if any(i["kind"] == "missing" for i in issues):
+                # Сборка от ИИ часто «недокачана»: доставляем недостающие библиотеки сами.
+                try:
+                    self.install_missing(n, inline=True)
+                except Exception as e:
+                    self.log("Не получилось доустановить недостающее: %s" % e, "err")
+                issues = self.preflight(n)
             hard = [i for i in issues if i["kind"] != "conflicts"]
             if hard:
                 raise C.LauncherError("Сборка «%s» сохранена, но обнаружено проблем: %d. Исправь их перед запуском." % (n, len(hard)))
@@ -325,7 +332,8 @@ class App:
                 opts["join"] = join
             t0 = time.time()
             proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen, opts=opts)
-            self.games[name] = proc
+            with self.lock:
+                self.games[name] = proc
             self.crash.pop(name, None)
             self.I.update(name, last_played=int(t0))
             threading.Thread(target=self._watch, args=(name, proc, t0), daemon=True).start()
@@ -424,14 +432,10 @@ class App:
     def remove_mod(self, name, fn):
         self._ensure_mutable(name)
         self.I.remove_mod(name, fn)
-        p = os.path.join(self.I.path(name), "mods-meta.json")
+        key = fn[:-9] if fn.lower().endswith(".disabled") else fn
         try:
-            with open(p, encoding="utf-8") as f:
-                d = json.load(f)
-            d.pop(fn[:-9] if fn.lower().endswith('.disabled') else fn, None)
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
-        except Exception:
+            self.I.edit_meta(name, lambda d: d.pop(key, None))
+        except OSError:
             pass
         self.touch()
 
@@ -580,10 +584,12 @@ class App:
         self.touch()
         return {"ok": True, "resolved": sorted(supplied.intersection(missing))}
 
-    def install_missing(self, name):
+    def install_missing(self, name, inline=False):
         m = self.meta(name)
         todo = self.missing_deps(name)
         if not todo:
+            if inline:
+                return 0
             raise C.LauncherError("Всё нужное уже стоит.")
 
         if self.running(name):
@@ -709,6 +715,8 @@ class App:
             if lost:
                 self.log("Не удалось подтвердить или установить зависимости: %s. Проверь версию игры и загрузчик." % ", ".join(lost), "err")
             return found
+        if inline:
+            return fn()
         return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
 
     def disable_incompatible(self, name):
@@ -849,16 +857,25 @@ class App:
             raise C.LauncherError("В этой сборке ещё нет миров.")
         bdir = os.path.join(self.I.path(name), "backups")
         os.makedirs(bdir, exist_ok=True)
-        path = os.path.join(bdir, "миры-%s.zip" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+        stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
 
         def fn():
             self._ensure_mutable(name)
-            with zipfile.ZipFile(path + ".part", "w", zipfile.ZIP_DEFLATED) as z:
-                for r, _, fs in os.walk(saves):
-                    for f in fs:
-                        full = os.path.join(r, f)
-                        z.write(full, os.path.relpath(full, saves))
-            os.replace(path + ".part", path)
+            path, k = os.path.join(bdir, "миры-%s.zip" % stamp), 2
+            while os.path.exists(path):      # две копии в одну секунду не затирают друг друга
+                path = os.path.join(bdir, "миры-%s-%d.zip" % (stamp, k))
+                k += 1
+            part = path + ".part"
+            try:
+                with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                    for r, _, fs in os.walk(saves):
+                        for f in fs:
+                            full = os.path.join(r, f)
+                            z.write(full, os.path.relpath(full, saves))
+                os.replace(part, path)
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
             return os.path.basename(path)
         return self.job("Копия миров", fn, lambda n: "Копия миров сохранена: %s" % n)
 

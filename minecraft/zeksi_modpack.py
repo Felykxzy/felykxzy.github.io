@@ -105,6 +105,8 @@ class Net:
         self.cf_key = cf_key.strip()
 
     def _open(self, url, headers=None):
+        if not str(url).lower().startswith("https://"):
+            raise urllib.error.URLError("разрешены только https-адреса: %s" % str(url)[:80])
         h = {"User-Agent": UA}
         h.update(headers or {})
         for attempt in range(4):
@@ -222,8 +224,11 @@ class Builder:
         return ["quilt", "fabric"] if self.loader == "quilt" else [self.loader]
 
     def mr_search_full(self, query, categories=None, limit=12, offset=0, index=None, libs=False):
-        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + c for c in self.cats()], ["client_side!=unsupported"]]
+        # Когда человек ищет по названию, показываем всё, в том числе библиотеки (TerraBlender, Fabric API...) и моды без пометки «клиент».
+        libs = libs or bool((query or "").strip())
+        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + c for c in self.cats()]]
         if not libs:
+            facets.append(["client_side!=unsupported"])
             facets.append(["categories!=library"])
         if categories:
             facets.append(["categories:" + c for c in categories])

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 import mc_core as C
@@ -84,6 +85,8 @@ def check(fetch=None, build=None, suffix=None, branch=None):
         if not a:
             return None
         url = a["browser_download_url"]
+        if not url.startswith("https://github.com/" + REPO + "/releases/download/"):
+            return None
         if dev and not url.startswith("https://github.com/" + REPO + "/releases/download/" + rel["tag_name"] + "/"):
             return None
         return {"build": target, "url": url, "page": rel.get("html_url") or ("https://github.com/" + REPO + "/releases/tag/" + rel["tag_name"] if dev else PAGE), "name": a["name"], "size": a.get("size", 0), "digest": a.get("digest"), "auto": suf == "Setup.exe"}
@@ -91,9 +94,25 @@ def check(fetch=None, build=None, suffix=None, branch=None):
         return None
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("перенаправление на небезопасный адрес")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _https_open(u):
+    op = urllib.request.build_opener(_HttpsOnly)
+    return op.open(urllib.request.Request(u, headers={"User-Agent": "Torchlight"}), timeout=60)
+
+
 def download(info, progress=None, opener=None):
     """Скачивает установщик во временную папку, проверяет размер. Возвращает путь."""
-    opener = opener or (lambda u: urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Torchlight"}), timeout=60))
+    opener = opener or _https_open
+    if not str(info.get("url", "")).startswith("https://"):
+        raise C.LauncherError("Обновление отклонено: адрес не https.")
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(info.get("digest") or "")):
+        raise C.LauncherError("Обновление отклонено: у файла нет контрольной суммы, ставить его небезопасно.")
     name = info["name"]
     if not name or os.path.basename(name) != name or "/" in name or chr(92) in name:
         raise C.LauncherError("Некорректное имя обновления.")
@@ -119,7 +138,7 @@ def download(info, progress=None, opener=None):
         shutil.rmtree(folder, ignore_errors=True)
         raise C.LauncherError("Обновление скачалось не полностью (%d из %d байт). Попробуй ещё раз." % (got, info["size"]))
     expected = info.get("digest")
-    if expected and expected.lower() != "sha256:" + digest.hexdigest():
+    if expected.lower() != "sha256:" + digest.hexdigest():
         shutil.rmtree(folder, ignore_errors=True)
         raise C.LauncherError("Контрольная сумма обновления не совпадает.")
     return dest

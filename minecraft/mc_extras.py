@@ -467,9 +467,9 @@ def make_shortcut(name, cmd):
         body = '@echo off\r\nstart "" %s\r\n' % __import__("subprocess").list2cmdline(full)
     else:
         path = os.path.join(d, fname + ".desktop")
-        esc = lambda x: '"%s"' % x.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")  # noqa: E731
+        esc = lambda x: '"%s"' % re.sub(r"[\x00-\x1f\x7f]", " ", x).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`").replace("%", "%%")  # noqa: E731
         body = ("[Desktop Entry]\nType=Application\nName=%s\nComment=Torchlight\nExec=%s\nTerminal=false\nCategories=Game;\n"
-                % (name, " ".join(esc(x) for x in full)))
+                % (fname, " ".join(esc(x) for x in full)))
     with io.open(path, "w", encoding="utf-8", newline="") as f:
         f.write(body)
     try:

@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as td:
     idx["files"][0]["hashes"] = {"sha1": "0" * 40}
     open(mr, "wb").write(zipb({"modrinth.index.json": json.dumps(idx)}))
     try: K.import_pack(mr, I, Net(), log); assert 0
-    except C.LauncherError as e: assert "не скачалось" in str(e) and "sodium" in str(e), e
+    except C.LauncherError as e: assert "не создана" in str(e) and "sodium" in str(e), e
     # --- CurseForge
     cf = os.path.join(td, "c.zip")
     open(cf, "wb").write(zipb({"manifest.json": json.dumps({"minecraft": {"version": "1.20.1", "modLoaders": [{"id": "forge-47.1.0", "primary": True}]}, "name": "КФ Пак",

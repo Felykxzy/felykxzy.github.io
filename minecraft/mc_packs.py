@@ -41,9 +41,17 @@ def safe_path(base, rel):
     raise C.LauncherError("В файле сборки опасный путь: %s" % rel)
 
 
+MAX_UNPACKED = 6 * 1024 ** 3
+MAX_FILES = 30000
+
+
 def extract_dir(z, prefix, dest, skip_ext=()):
     n = 0
-    for info in z.infolist():
+    infos = z.infolist()
+    if len(infos) > MAX_FILES or sum(i.file_size for i in infos) > MAX_UNPACKED:
+        raise C.LauncherError("Архив слишком большой после распаковки (похож на «бомбу»). Не распаковываю.")
+    left = MAX_UNPACKED
+    for info in infos:
         name = info.filename
         if not name.startswith(prefix) or name.endswith("/"):
             continue
@@ -53,7 +61,14 @@ def extract_dir(z, prefix, dest, skip_ext=()):
         out = safe_path(dest, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with z.open(info) as s, open(out, "wb") as d:
-            shutil.copyfileobj(s, d, length=1024 * 1024)
+            while True:
+                chunk = s.read(1024 * 1024)
+                if not chunk:
+                    break
+                left -= len(chunk)
+                if left < 0:
+                    raise C.LauncherError("Архив слишком большой после распаковки. Не распаковываю.")
+                d.write(chunk)
         n += 1
     return n
 
@@ -174,7 +189,7 @@ def _imp_mr(z, I, net, log, path):
     if metas:
         _record(I, name, metas)
     if errs:
-        raise C.LauncherError("Сборка «%s» создана, но не скачалось: %s" % (name, "; ".join(errs[:4])))
+        raise C.LauncherError("Сборка «%s» не создана: не скачались файлы (%s). Проверь интернет и попробуй ещё раз." % (name, "; ".join(errs[:4])))
     return name
 
 

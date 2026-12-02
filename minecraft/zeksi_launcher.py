@@ -54,7 +54,10 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
                                              allow_switch=not bool(meta.get("java_path") or o.get("java_path")))
     L.log("Запускаю игру как %s" % acc["name"])
     import shlex
-    jvm = shlex.split(o.get("jvm_args") or "") + shlex.split(meta.get("jvm_args") or "")
+    try:
+        jvm = [x for a in (o.get("jvm_args"), meta.get("jvm_args")) for x in shlex.split(a or "", posix=(os.name != "nt"))]
+    except ValueError:
+        raise C.LauncherError("В параметрах Java не закрыта кавычка. Проверь поле «Параметры Java».")
     game = []
     if o.get("fullscreen"):
         game += ["--fullscreen"]
@@ -68,17 +71,10 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
 
 def record_meta(I, name, mods):
     """Запоминаем, какой файл какому моду принадлежит (для списка и обновлений)."""
-    import json as _j
-    p = os.path.join(I.path(name), "mods-meta.json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            d = _j.load(f)
-    except Exception:
-        d = {}
-    for m in mods:
-        d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", ""), "version_id": m.get("version_id")}
-    with open(p, "w", encoding="utf-8") as f:
-        _j.dump(d, f, ensure_ascii=False, indent=1)
+    def put(d):
+        for m in mods:
+            d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", ""), "version_id": m.get("version_id")}
+    I.edit_meta(name, put)
 
 
 def add_one_mod(I, net, name, source, item, log, version_id=None, replace_file=None):

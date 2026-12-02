@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -120,11 +121,37 @@ def move_old_root(old, new):
         return old
 
 
+def safe_join(base, rel):
+    """Склеивает путь и гарантирует, что результат остался внутри base (защита от ../ в данных из сети)."""
+    rel = str(rel).replace(chr(92), "/")
+    parts = [x for x in rel.split("/") if x not in ("", ".")]
+    if not parts or ".." in parts or ":" in parts[0] or rel.startswith("/"):
+        raise LauncherError("Небезопасный путь в данных загрузки: %s" % rel[:80])
+    out = os.path.join(base, *parts)
+    b = os.path.realpath(base)
+    if os.path.commonpath([b, os.path.realpath(out)]) != b:
+        raise LauncherError("Небезопасный путь в данных загрузки: %s" % rel[:80])
+    return out
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("перенаправление на небезопасный адрес")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def check_url(url):
+    if not str(url).lower().startswith("https://"):
+        raise urllib.error.URLError("разрешены только https-адреса: %s" % str(url)[:80])
+
+
 def http_get(url, headers=None):
+    check_url(url)
     h = {"User-Agent": UA}
     h.update(headers or {})
     req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.build_opener(_HttpsOnly).open(req, timeout=60) as resp:
         data = resp.read()
         cl = resp.headers.get("Content-Length")
         if cl and cl.isdigit() and len(data) != int(cl):
@@ -167,7 +194,12 @@ def maven_path(name):
     p = name.split(":")
     if len(p) < 3:
         raise LauncherError("Странное имя библиотеки: " + name)
+    for x in p + [ext]:
+        if not x or x in (".", "..") or "/" in x or chr(92) in x:
+            raise LauncherError("Странное имя библиотеки: " + name)
     g, a, v = p[0], p[1], p[2]
+    if ".." in g.split("."):
+        raise LauncherError("Странное имя библиотеки: " + name)
     cl = "-" + p[3] if len(p) > 3 else ""
     return "%s/%s/%s/%s-%s%s.%s" % (g.replace(".", "/"), a, v, a, v, cl, ext)
 
@@ -259,6 +291,8 @@ class MicrosoftAuth:
                 return e.code, json.loads(e.read().decode("utf-8") or "{}")
             except Exception:
                 return e.code, {}
+        except (urllib.error.URLError, OSError, ValueError):
+            return 0, {}
 
     @staticmethod
     def _get(url, headers=None):
@@ -269,6 +303,8 @@ class MicrosoftAuth:
                 return r.status, json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
             return e.code, {}
+        except (urllib.error.URLError, OSError, ValueError):
+            return 0, {}
 
     def start(self):
         if not self.client_id:
@@ -301,7 +337,9 @@ class MicrosoftAuth:
         st, d = self.post(self.TENANT + "/token", data={"grant_type": "refresh_token", "client_id": self.client_id,
                                                           "refresh_token": refresh_token, "scope": "XboxLive.signin offline_access"})
         if st != 200 or "access_token" not in d:
-            raise LauncherError("Вход устарел, нажми «Войти через Microsoft» заново.")
+            if st == 400 and d.get("error") in ("invalid_grant", "interaction_required", "invalid_request"):
+                raise LauncherError("Вход устарел, нажми «Войти через Microsoft» заново.")
+            raise LauncherError("Сервер входа Microsoft сейчас недоступен (%s). Попробуй позже, аккаунт не удалён." % (st or "нет сети"))
         if not d.get("refresh_token"):
             d["refresh_token"] = refresh_token
         return self.finish(d)
@@ -351,6 +389,8 @@ def system_vault():
 
 
 class Accounts:
+    _lock = threading.RLock()
+
     def __init__(self, root, vault=None):
         self.path = os.path.join(root, "accounts.json")
         self.service = "Zexora:" + hashlib.sha256(os.path.normcase(os.path.realpath(root)).encode("utf-8")).hexdigest()
@@ -360,10 +400,17 @@ class Accounts:
         try:
             with io.open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, dict) and isinstance(data.get("accounts"), list):
-                self.data = data
-        except (OSError, ValueError):
+            if not isinstance(data, dict) or not isinstance(data.get("accounts"), list):
+                raise ValueError("bad accounts file")
+            self.data = data
+        except FileNotFoundError:
             pass
+        except (OSError, ValueError):
+            # Битый файл не затираем: откладываем в сторону, чтобы данные можно было спасти.
+            try:
+                os.replace(self.path, self.path + ".corrupt-%d" % int(time.time()))
+            except OSError:
+                pass
         legacy = False
         for acc in self.list:
             if acc.get("type") != "microsoft":
@@ -381,8 +428,15 @@ class Accounts:
             self.save()
 
     def save(self):
-        import tempfile
+        with Accounts._lock:
+            self._save()
+
+    def _save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        try:
+            os.chmod(os.path.dirname(self.path), 0o700)
+        except OSError:
+            pass
         disk = {"selected": self.data.get("selected", 0), "accounts": []}
         self.session_only = False
         for acc in self.list:
@@ -403,6 +457,10 @@ class Accounts:
                 json.dump(disk, f, ensure_ascii=False, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
             os.replace(tmp, self.path)
         finally:
             if os.path.exists(tmp):
@@ -738,19 +796,19 @@ class Launcher:
                 nat = nat.replace("${arch}", "64" if os_arch() != "x86" else "32")
                 c = ((dl or {}).get("classifiers") or {}).get(nat)
                 if c:
-                    out.append((c["url"], os.path.join(self.lib_dir, *c["path"].split("/")), c.get("sha1"), c.get("size"), lib))
+                    out.append((c["url"], safe_join(self.lib_dir, c["path"]), c.get("sha1"), c.get("size"), lib))
                 elif not dl:
                     rel = maven_path(lib["name"] + ":" + nat)
-                    out.append((lib.get("url", LIB_URL) + rel, os.path.join(self.lib_dir, *rel.split("/")), None, None, lib))
+                    out.append((lib.get("url", LIB_URL) + rel, safe_join(self.lib_dir, rel), None, None, lib))
             art = (dl or {}).get("artifact")
             if art and not art.get("url"):          # файл создал установщик Forge, качать нечего
-                out.append(("", os.path.join(self.lib_dir, *art["path"].split("/")), None, None, None))
+                out.append(("", safe_join(self.lib_dir, art["path"]), None, None, None))
                 continue
             if art:
-                out.append((art["url"], os.path.join(self.lib_dir, *art["path"].split("/")), art.get("sha1"), art.get("size"), None))
+                out.append((art["url"], safe_join(self.lib_dir, art["path"]), art.get("sha1"), art.get("size"), None))
             elif not dl and not nat:
                 rel = maven_path(lib["name"])
-                out.append(((lib.get("url") or LIB_URL).rstrip("/") + "/" + rel, os.path.join(self.lib_dir, *rel.split("/")),
+                out.append(((lib.get("url") or LIB_URL).rstrip("/") + "/" + rel, safe_join(self.lib_dir, rel),
                             lib.get("sha1"), lib.get("size"), None))
         return out
 
@@ -777,7 +835,7 @@ class Launcher:
             dest = os.path.join(self.assets_dir, "virtual", "legacy") if meta.get("virtual") else os.path.join(game_dir or self.root, "resources")
             for name, o in objs.items():
                 src = os.path.join(self.assets_dir, "objects", o["hash"][:2], o["hash"])
-                dst = os.path.join(dest, *name.split("/"))
+                dst = safe_join(dest, name)
                 if not os.path.isfile(dst):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copyfile(src, dst)
@@ -916,17 +974,17 @@ class Launcher:
                 tasks = []
                 for rel, f in man["files"].items():
                     if f["type"] == "directory":
-                        os.makedirs(os.path.join(base, *rel.split("/")), exist_ok=True)
+                        os.makedirs(safe_join(base, rel), exist_ok=True)
                     elif f["type"] == "file":
                         raw = f["downloads"]["raw"]
-                        tasks.append((raw["url"], os.path.join(base, *rel.split("/")), raw.get("sha1"), raw.get("size")))
+                        tasks.append((raw["url"], safe_join(base, rel), raw.get("sha1"), raw.get("size")))
                 self.log("Java %s: %d файлов" % (jv.get("majorVersion", ""), len(tasks)))
                 self.download_many(tasks, "Java")
                 for rel, f in man["files"].items():
                     if f["type"] == "file" and f.get("executable") and os_name() != "windows":
-                        os.chmod(os.path.join(base, *rel.split("/")), 0o755)
+                        os.chmod(safe_join(base, rel), 0o755)
                 for cand in ("bin/java.exe", "bin/java", "jre.bundle/Contents/Home/bin/java"):
-                    p = os.path.join(base, *cand.split("/"))
+                    p = safe_join(base, cand)
                     if os.path.isfile(p):
                         return p
         except DownloadCancelled:
@@ -1076,13 +1134,44 @@ class Launcher:
 
 # ---------------------------------------------------------------- сборки (экземпляры)
 def safe_name(n):
-    n = re.sub(r'[\\/:*?"<>|]', "", (n or "").strip()).strip(". ")
+    n = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "", (n or "").strip()).strip(". ")[:100].strip(". ")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", n):
+        n = "_" + n
     return n or "Моя сборка"
+
+
+_INST_LOCK = threading.RLock()
+
+
+def _write_json_atomic(p, d):
+    fd, tmp = tempfile.mkstemp(prefix=".instance-", suffix=".tmp", dir=os.path.dirname(p))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 class Instances:
     def __init__(self, inst_dir):
         self.dir = inst_dir
+        self.sweep()
+
+    def sweep(self):
+        """Убирает хвосты оборванных копирований и удалений (.dup-*, .trash-*)."""
+        try:
+            for n in os.listdir(self.dir):
+                full = os.path.join(self.dir, n)
+                if n.startswith((".dup-", ".trash-")):
+                    shutil.rmtree(full, ignore_errors=True)
+                elif n.startswith(".zexora-stage-") and time.time() - os.path.getmtime(full) > 6 * 3600:
+                    shutil.rmtree(full, ignore_errors=True)       # остаток прерванного импорта
+        except OSError:
+            pass
 
     def path(self, name):
         return os.path.join(self.dir, name)
@@ -1096,6 +1185,8 @@ class Instances:
     def list(self):
         out = []
         for n in sorted(os.listdir(self.dir)) if os.path.isdir(self.dir) else []:
+            if n.startswith("."):
+                continue
             p = os.path.join(self.dir, n, "instance.json")
             if os.path.isfile(p):
                 try:
@@ -1119,12 +1210,15 @@ class Instances:
         while os.path.exists(self.path(name)):
             name = "%s (%d)" % (base, n)
             n += 1
-        os.makedirs(self.mods_dir(name))
         meta = {"mc": mc, "loader": loader or "vanilla", "mem": mem, "created": int(time.time())}
         if loader_version and loader != "vanilla":
             meta["loader_version"] = loader_version
-        with io.open(os.path.join(self.path(name), "instance.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
+        with _INST_LOCK:
+            while os.path.exists(self.path(name)):
+                name = "%s (%d)" % (base, n)
+                n += 1
+            os.makedirs(self.mods_dir(name))
+            _write_json_atomic(os.path.join(self.path(name), "instance.json"), meta)
         return name
 
     def duplicate(self, name, new_name=None):
@@ -1137,24 +1231,58 @@ class Instances:
         while os.path.exists(self.path(dst_name)):
             dst_name = "%s (%d)" % (base, n)
             n += 1
-        shutil.copytree(src, self.path(dst_name), ignore=shutil.ignore_patterns("backups", "mod-backups", "mods-backup-*"))
-        self.update(dst_name, created=int(time.time()), played=0, last_played=0)
+        stage = tempfile.mkdtemp(prefix=".dup-", dir=self.dir)
+        try:
+            tmp = os.path.join(stage, "inst")
+            shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("backups", "mod-backups", "mods-backup-*", ".mod-stage-*"))
+            ip = os.path.join(tmp, "instance.json")
+            with io.open(ip, encoding="utf-8") as f:
+                d = json.load(f)
+            d.update(created=int(time.time()), played=0, last_played=0)
+            _write_json_atomic(ip, d)
+            with _INST_LOCK:
+                while os.path.exists(self.path(dst_name)):
+                    dst_name = "%s (%d)" % (base, n)
+                    n += 1
+                os.rename(tmp, self.path(dst_name))
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
         return dst_name
 
     def update(self, name, **kw):
         p = os.path.join(self.path(name), "instance.json")
-        with io.open(p, encoding="utf-8") as f:
-            d = json.load(f)
-        d.update(kw)
-        import tempfile
-        fd, tmp = tempfile.mkstemp(prefix=".instance-", suffix=".tmp", dir=os.path.dirname(p))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, p)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+        with _INST_LOCK:
+            with io.open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            d.update(kw)
+            _write_json_atomic(p, d)
+
+    def edit_meta(self, name, fn):
+        """Читает mods-meta.json, даёт функции fn(dict) его изменить и сохраняет целиком и безопасно."""
+        p = os.path.join(self.path(name), "mods-meta.json")
+        with _INST_LOCK:
+            try:
+                with io.open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+                if not isinstance(d, dict):
+                    raise ValueError
+            except FileNotFoundError:
+                d = {}
+            except (ValueError, OSError):
+                try:
+                    os.replace(p, p + ".bad")      # не затираем испорченный файл
+                except OSError:
+                    pass
+                d = {}
+            fn(d)
+            fd, tmp = tempfile.mkstemp(prefix=".meta-", suffix=".tmp", dir=os.path.dirname(p))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(d, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, p)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
 
     def mods(self, name):
         d = self.mods_dir(name)
@@ -1171,4 +1299,8 @@ class Instances:
         p = os.path.abspath(self.path(name))
         if os.path.dirname(p) != os.path.abspath(self.dir) or not os.path.isfile(os.path.join(p, "instance.json")):
             raise LauncherError("Это не сборка лаунчера, не удаляю.")
-        shutil.rmtree(p)
+        # Сначала переименовываем: если файл занят (Windows), сборка не остаётся наполовину удалённой и «невидимой».
+        trash = os.path.join(self.dir, ".trash-%s-%d" % (os.path.basename(p), int(time.time() * 1000)))
+        with _INST_LOCK:
+            os.rename(p, trash)
+        shutil.rmtree(trash, ignore_errors=True)
