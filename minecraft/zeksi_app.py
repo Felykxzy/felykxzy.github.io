@@ -221,7 +221,7 @@ class App:
                             self.prog = dict(task["progress"])
         with tempfile.TemporaryDirectory(prefix=".zexora-stage-", dir=self.I.dir) as temp:
             staged = C.Instances(temp)
-            name = K.import_pack(path, staged, net, progress_log)
+            name = path(staged, net, progress_log) if callable(path) else K.import_pack(path, staged, net, progress_log)
             if metadata:
                 staged.update(name, pack_manifest=K.pack_snapshot(staged.game_dir(name)), **metadata)
             if replace_name:
@@ -1019,10 +1019,15 @@ class App:
 
     def modpack_install(self, a):
         src, pid, title = a.get("source", "Modrinth"), str(a.get("id", "")), a.get("title", "") or "сборка"
-        if src not in ("Modrinth","CurseForge"):
-            raise C.LauncherError("Этот каталог пока поддерживает только просмотр.")
-        if not pid or not all(ch.isalnum() or ch in "-_" for ch in pid):
+        if src not in ("Modrinth","CurseForge","FTB","ATLauncher","Technic"):
+            raise C.LauncherError("Неизвестный каталог.")
+        if not pid or not pid.isascii() or not all(ch.isalnum() or ch in "-_" for ch in pid):
             raise C.LauncherError("Не понял, какую сборку ставить.")
+        if src in ("FTB","ATLauncher","Technic"):
+            def external():
+                net = self.net_factory()
+                return self._staged_import(lambda I, n, log: K.external_client_pack(I, n, src, pid, title, log), net)
+            return self.job("Скачиваю: " + title, external, lambda n: "Сборка «%s» добавлена." % n, independent=True, cancellable=True)
 
         previous = a.get("previous_version")
         previous_date = a.get("previous_date")
