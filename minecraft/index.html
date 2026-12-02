@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#120f1f">
 <title>Сборщик модов Minecraft</title>
 <meta name="description" content="Выбери моды или жанры, получи готовую сборку для Prism Launcher. Работает в браузере, на телефоне тоже.">
@@ -11,7 +11,7 @@
 <style>
 :root{--bg:#0d1220;--panel:#1a2236;--panel2:#252f49;--edge:#080b14;--ink:#eef2ff;--mut:#9fabcf;--grass:#62d140;--grass-d:#3a9a25;--dirt:#7b4f2e;--dia:#3fe3d3;--gold:#ffc93c;--red:#ff6b6b;--px:"Press Start 2P","Courier New",monospace;--body:"Rubik","Segoe UI",system-ui,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{overflow-x:hidden;overscroll-behavior-x:none;-webkit-text-size-adjust:100%}
+html{overflow-x:hidden;overscroll-behavior-x:none;-webkit-text-size-adjust:100%;touch-action:pan-y}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--body)}
 body{overflow-x:hidden;min-height:100vh;touch-action:pan-y;padding:0 max(14px,env(safe-area-inset-right)) max(36px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));background:
  radial-gradient(500px 260px at 90% 120px,rgba(98,209,64,.16),transparent 70%),
@@ -49,7 +49,7 @@ h2 .n{flex:none;display:inline-grid;place-items:center;width:30px;height:30px;ba
 .chip .e{font-size:22px;line-height:1}
 .chip[aria-pressed=true]{background:#2c5a2a;border-color:var(--grass);box-shadow:inset 3px 3px 0 rgba(255,255,255,.2),inset -3px -3px 0 rgba(0,0,0,.3),0 0 0 2px var(--edge),0 0 16px rgba(98,209,64,.45);font-weight:700}
 
-input[type=text],input[type=search],input[type=password],select,textarea{width:100%;height:46px;background:#10162a;color:var(--ink);font:500 15px var(--body);padding:0 12px;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(0,0,0,.45),inset -2px -2px 0 rgba(255,255,255,.07)}
+input[type=text],input[type=search],input[type=password],select,textarea{width:100%;height:46px;background:#10162a;color:var(--ink);font:500 16px var(--body);padding:0 12px;border:3px solid var(--edge);border-radius:0;box-shadow:inset 3px 3px 0 rgba(0,0,0,.45),inset -2px -2px 0 rgba(255,255,255,.07)}
 textarea{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 input:focus,select:focus,textarea:focus,summary:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--dia);outline-offset:2px}
 input::placeholder,textarea::placeholder{color:#6572a0}
@@ -207,5 +207,11 @@ dialog::backdrop{background:rgba(3,5,12,.75);backdrop-filter:blur(3px)}
 <div class="dfoot"><button class="btn go" id="dadd" type="button">Добавить выбранные</button></div>
 </div></dialog>
 <script src="app.js?v=11"></script>
+<script>
+/* Keep the game-style viewport stable on iOS/WKWebView. Single-finger scrolling is untouched. */
+for (const event of ["gesturestart","gesturechange"]) {
+  document.addEventListener(event, e => e.preventDefault(), {passive:false});
+}
+</script>
 </body>
 </html>
