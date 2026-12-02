@@ -361,6 +361,38 @@ class App:
         m = self.meta(name)
         return X.loader_preflight(self.I.mods_dir(name), self.I.mods(name), m["loader"], minecraft=m["mc"], loader_version=m.get("loader_version"))
 
+    def conflict_plans(self, name):
+        m = self.meta(name)
+        return X.conflict_disable_plans(self.I.mods_dir(name), self.I.mods(name), m["loader"],
+                                        m["mc"], m.get("loader_version"), m.get("locked_mods") or [])
+
+    def apply_conflict_plan(self, name, files):
+        """Revalidate user-selected plan; disable by rename with rollback."""
+        self._ensure_mutable(name)
+        if not isinstance(files, list) or not files:
+            raise C.LauncherError("Не выбрано решение.")
+        with self.lock:
+            plans = self.conflict_plans(name)
+            if sorted(files) not in plans:
+                raise C.LauncherError("Состав модов изменился. Проверь конфликты снова.")
+            md = self.I.mods_dir(name)
+            moved = []
+            try:
+                for fn in sorted(files):
+                    src, dst = K.safe_path(md, fn), K.safe_path(md, fn + ".disabled")
+                    if not os.path.isfile(src) or os.path.lexists(dst):
+                        raise C.LauncherError("Файлы модов изменились.")
+                    os.rename(src, dst)
+                    moved.append((src, dst))
+                if any(i["kind"] != "conflicts" for i in self.preflight(name)):
+                    raise C.LauncherError("Остались конфликты.")
+            except Exception:
+                for src, dst in reversed(moved):
+                    os.rename(dst, src)
+                raise
+            self.touch()
+        return {"ok": True, "n": len(moved)}
+
     def play(self, name, join=None):
         if self.running(name):
             raise C.LauncherError("Эта сборка уже запущена.")
