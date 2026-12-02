@@ -798,3 +798,142 @@ def fabric_preflight(mods_dir, files, java_version=None, minecraft=None, loader_
                     issues.append({"kind": "version" if kind == "depends" else kind, "mod": j["id"], "target": dep,
                                    "required": str(pred), "actual": version, "file": fn, "other_file": other})
     return issues
+
+def maven_version_matches(version, rule):
+    """Only compare unambiguous numeric Maven ranges; unknown syntax is not an error."""
+    if not isinstance(rule, str) or not isinstance(version, str):
+        return None
+    rule = rule.strip()
+    if rule in ("", "*"):
+        return True
+    if re.fullmatch(r"\[[0-9.]+\]", rule):
+        return fabric_version_matches(version, "=" + rule[1:-1])
+    m = re.fullmatch(r"([\[(])\s*(\d+(?:\.\d+)*)?\s*,\s*(\d+(?:\.\d+)*)?\s*([\])])", rule)
+    if not m:
+        return None
+    left, lo, hi, right = m.groups()
+    checks = []
+    if lo:
+        checks.append(fabric_version_matches(version, (">=" if left == "[" else ">") + lo))
+    if hi:
+        checks.append(fabric_version_matches(version, ("<=" if right == "]" else "<") + hi))
+    return False if False in checks else None if None in checks else True
+
+
+def loader_preflight(mods_dir, files, loader, minecraft=None, loader_version=None):
+    """Conservative local diagnostics for all supported loaders.
+
+    For non-Fabric loaders, only compare explicit root metadata. Nested jars,
+    conditional Quilt rules and nonnumeric Maven versions can be resolved by
+    the actual loader and are not treated as certain failures.
+    """
+    if loader == "fabric":
+        return fabric_preflight(mods_dir, files, minecraft=minecraft, loader_version=loader_version)
+    if loader not in ("quilt", "forge", "neoforge"):
+        return []
+    import zipfile
+    issues, mods, rules = [], {}, []
+    complete = True
+    def add(mid, version, fn):
+        if isinstance(mid, str) and mid:
+            mods.setdefault(mid, []).append((fn, version if isinstance(version, str) else None))
+    def issue(kind, mid, dep, rule, fn, actual=""):
+        issues.append({"kind": kind, "mod": mid, "target": dep, "required": str(rule),
+                       "actual": str(actual or ""), "file": fn})
+    for fn in files:
+        try:
+            with zipfile.ZipFile(os.path.join(mods_dir, fn)) as z:
+                names = set(z.namelist())
+                if loader == "quilt" and "quilt.mod.json" in names:
+                    q = read_fabric_json(z, "quilt.mod.json").get("quilt_loader", {})
+                    mid = q.get("id")
+                    add(mid, q.get("version"), fn)
+                    if not mid or q.get("jars") or q.get("provides"):
+                        complete = False
+                    for field, kind in (("depends", "depends"), ("breaks", "breaks")):
+                        for d in q.get(field) or []:
+                            if isinstance(d, str):
+                                rules.append((mid, d, "*", kind, fn, fabric_version_matches))
+                            elif isinstance(d, dict) and isinstance(d.get("id"), str) and not d.get("optional") and not d.get("unless"):
+                                rules.append((mid, d["id"], d.get("versions", "*"), kind, fn, fabric_version_matches))
+                    continue
+                if loader == "quilt" and "fabric.mod.json" in names:
+                    j = read_fabric_json(z)
+                    if j.get("environment") == "server":
+                        continue
+                    mid = j.get("id")
+                    add(mid, j.get("version"), fn)
+                    if not mid or j.get("jars") or j.get("provides"):
+                        complete = False
+                    for field in ("depends", "breaks", "conflicts"):
+                        for dep, pred in (j.get(field) or {}).items():
+                            rules.append((mid, dep, pred, field, fn, fabric_version_matches))
+                    continue
+                candidates = ("META-INF/neoforge.mods.toml", "META-INF/mods.toml") if loader == "neoforge" else ("META-INF/mods.toml",)
+                member = next((n for n in candidates if n in names), None)
+                if loader == "quilt" or not member:
+                    complete = False
+                    continue
+                if z.getinfo(member).file_size > 1024 * 1024:
+                    complete = False
+                    continue
+                try:
+                    import tomllib
+                    data = tomllib.loads(z.read(member).decode("utf-8-sig"))
+                except (ImportError, ValueError, UnicodeError):
+                    complete = False
+                    continue
+                if "META-INF/jarjar/metadata.json" in names:
+                    complete = False
+                for mod in data.get("mods", []):
+                    add(mod.get("modId"), mod.get("version"), fn)
+                for mid, deps in data.get("dependencies", {}).items():
+                    for d in deps:
+                        dep = d.get("modId")
+                        if not isinstance(dep, str) or d.get("side", "BOTH").upper() == "SERVER":
+                            continue
+                        typ = d.get("type", "")
+                        if d.get("mandatory") is True or typ == "required":
+                            kind = "depends"
+                        elif typ == "incompatible":
+                            kind = "breaks"
+                        elif typ == "discouraged":
+                            kind = "conflicts"
+                        else:
+                            continue
+                        rules.append((mid, dep, d.get("versionRange", ""), kind, fn, maven_version_matches))
+        except (OSError, zipfile.BadZipFile):
+            issue("invalid", fn, "JAR", "JAR не открывается", fn)
+            complete = False
+        except (ValueError, TypeError, AttributeError, KeyError, RuntimeError):
+            # Unknown metadata is left to the real loader.
+            complete = False
+    for mid, entries in mods.items():
+        owners = set(fn for fn, _ in entries)
+        if len(owners) > 1:
+            issue("duplicate", mid, mid, "one installed version", entries[0][0], ", ".join(sorted(owners)))
+    system = {"minecraft": minecraft, loader: loader_version,
+              "quilt_loader": loader_version, "quilt-loader": loader_version}
+    for mid, dep, pred, kind, fn, matcher in rules:
+        if dep in system:
+            candidates = [(None, str(system[dep]))] if system[dep] else []
+            if not candidates:
+                continue
+        elif dep in SYSTEM_IDS:
+            continue
+        else:
+            candidates = mods.get(dep, [])
+        if not candidates:
+            if complete and kind == "depends":
+                issue("missing", mid, dep, pred, fn)
+            continue
+        # A bundled alternative can satisfy a root mismatch. Do not infer it.
+        if not complete and dep not in system:
+            continue
+        matches = [matcher(v, pred) if v else None for _, v in candidates]
+        if kind == "depends" and all(x is False for x in matches):
+            issue("version", mid, dep, pred, fn, candidates[0][1])
+        elif kind != "depends" and all(x is True for x in matches):
+            issue(kind, mid, dep, pred, fn, candidates[0][1])
+    return issues
+
