@@ -58,13 +58,23 @@ class App:
         self.incompat = {}
         self.versions = None
         self.popen = popen
-        self.net_factory = net_factory or (lambda: P.Net(self.cfg.get("cf_key", "")))
+        self.net_factory = net_factory or self._job_net
         self.L = C.Launcher(root=self.root, fetch=launcher_fetch, log=self.log, progress=self.progress)
         self.I = C.Instances(self.L.inst_dir)
         self.A = C.Accounts(self.root)
         self.last_ping = 0.0
         self.had_ping = False
         self.ms_wait = None
+
+    def _job_net(self):
+        task_id = getattr(self._job_local, "id", None)
+        with self.lock:
+            task = self._active.get(task_id)
+            event = task["cancel_event"] if task and task["cancellable"] else None
+        def check():
+            if event is not None and event.is_set():
+                raise C.DownloadCancelled("Загрузка отменена.")
+        return P.Net(self.cfg.get("cf_key", ""), cancel=check)
 
     # ---- события для окна
     def log(self, text, kind="info"):
@@ -110,7 +120,7 @@ class App:
             self._job_seq += 1
             task = {"id": self._job_seq, "label": label, "fn": fn, "ok": ok_text,
                     "independent": independent, "status": "queued",
-                    "cancellable": cancellable and not independent, "cancel_event": threading.Event(),
+                    "cancellable": cancellable, "cancel_event": threading.Event(),
                     "progress": {"done": 0, "total": 0, "label": label}, "error": ""}
             self._pending.append(task)
             self._dispatch_jobs()
@@ -140,7 +150,7 @@ class App:
 
     def _run_job(self, task):
         self._job_local.id = task["id"]
-        if task["cancellable"]:
+        if not task["independent"] and task["cancellable"]:
             self.L.cancel_event = task["cancel_event"]
         try:
             result = task["fn"]()
@@ -153,10 +163,14 @@ class App:
             task["status"], task["error"] = "cancelled", str(e)
             self.log(str(e))
         except Exception as e:
-            task["status"], task["error"] = "failed", str(e)
-            self.log(str(e), "err")
+            if task["cancel_event"].is_set():
+                task["status"], task["error"] = "cancelled", "Загрузка отменена."
+                self.log(task["error"])
+            else:
+                task["status"], task["error"] = "failed", str(e)
+                self.log(str(e), "err")
         finally:
-            if task["cancellable"]:
+            if not task["independent"]:
                 self.L.cancel_event = None
             with self.lock:
                 self._active.pop(task["id"], None)
@@ -209,6 +223,11 @@ class App:
             staged = C.Instances(temp)
             name = K.import_pack(path, staged, net, progress_log)
             with self.lock:
+                task = self._active.get(task_id)
+                if task and task["cancel_event"].is_set():
+                    raise C.DownloadCancelled("Импорт отменён.")
+                if task:
+                    task["cancellable"] = False
                 base, dest, n = name, name, 2
                 while os.path.exists(self.I.path(dest)):
                     dest = "%s (%d)" % (base, n)
@@ -440,7 +459,7 @@ class App:
             return ZL.add_one_mod(self.I, self.net_factory(), name, src, selected, self.log,
                                   version_id=a.get("version_id"), replace_file=a.get("replace_file"))
         self.meta(name)
-        return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t))
+        return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t), cancellable=True)
 
     def remove_mod(self, name, fn):
         self._ensure_mutable(name)
@@ -987,7 +1006,7 @@ class App:
                     os.remove(tmp)
                 except OSError:
                     pass
-        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
+        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True, cancellable=True)
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
@@ -1113,7 +1132,7 @@ class App:
         if not os.path.isfile(path):
             raise C.LauncherError("Файл не найден: %s" % path)
         return self.job("Импорт: " + os.path.basename(path), lambda: self._staged_import(path, self.net_factory()),
-                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
+                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True, cancellable=True)
 
     def export_pack(self, name, path, worlds=False):
         self.meta(name)
