@@ -3,7 +3,7 @@
   "id": "cubeform",
   "version": "${version}",
   "name": "Cube Form",
-  "description": "Сам превращаешься: в воде лодка, на ходу игрок, стоишь на месте блок. /cube или V включает и выключает.",
+  "description": "Кубический игрок из множества частиц с плавным переходом между человеком, блоком и лодкой. /cube или V.",
   "authors": ["Зекси"],
   "license": "MIT",
   "environment": "client",
