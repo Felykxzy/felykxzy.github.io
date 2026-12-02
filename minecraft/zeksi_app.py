@@ -204,7 +204,7 @@ class App:
             if any(not t["independent"] and t["id"] != own for t in self._active.values()):
                 raise C.LauncherError("Другая задача меняет файлы. Дождись её завершения.")
 
-    def _staged_import(self, path, net):
+    def _staged_import(self, path, net, metadata=None):
         """Install away from the visible instance directory; publish complete packs only."""
         import tempfile
         os.makedirs(self.I.dir, exist_ok=True)
@@ -222,6 +222,8 @@ class App:
         with tempfile.TemporaryDirectory(prefix=".zexora-stage-", dir=self.I.dir) as temp:
             staged = C.Instances(temp)
             name = K.import_pack(path, staged, net, progress_log)
+            if metadata:
+                staged.update(name, **metadata)
             with self.lock:
                 task = self._active.get(task_id)
                 if task and task["cancel_event"].is_set():
@@ -968,6 +970,8 @@ class App:
         if not pid or not all(ch.isalnum() or ch in "-_" for ch in pid):
             raise C.LauncherError("Не понял, какую сборку ставить.")
 
+        previous = a.get("previous_version")
+        previous_date = a.get("previous_date")
         def fn():
             net = self.net_factory()
             if src == "CurseForge":
@@ -975,8 +979,10 @@ class App:
                 f = next((x for x in r.get("data", []) if x.get("downloadUrl")), None)
                 if not f:
                     raise C.LauncherError("Автор «%s» запретил скачивание программами. Скачай .zip на сайте CurseForge и перетащи его в окно." % title)
-                data, ext = net.bytes(f["downloadUrl"]), ".zip"
-                chk = {"filename": "x.zip", "size": f.get("fileLength")}
+                version, date = str(f.get("id") or ""), str(f.get("fileDate") or "")
+                url, ext = f["downloadUrl"], ".zip"
+                hashes = {h.get("algo"): h.get("value") for h in f.get("hashes", []) if isinstance(h, dict)}
+                chk = {"filename": "x.zip", "size": f.get("fileLength"), "sha1": hashes.get(1)}
             else:
                 vs = net.json("%s/project/%s/version" % (P.MR, pid))
                 rel = [v for v in vs if v.get("version_type") == "release"] + [v for v in vs if v.get("version_type") != "release"]
@@ -987,9 +993,15 @@ class App:
                         break
                 if not f:
                     raise C.LauncherError("У «%s» нет файла сборки (.mrpack)." % title)
-                data, ext = net.bytes(f["url"]), ".mrpack"
+                version, date = str(v.get("id") or ""), str(v.get("date_published") or "")
+                url, ext = f["url"], ".mrpack"
                 h = f.get("hashes", {})
                 chk = {"filename": "x.zip", "sha1": h.get("sha1"), "sha512": h.get("sha512"), "size": f.get("size")}
+            if previous and (previous == version or (previous_date and date and date < previous_date)):
+                return None
+            if previous and not version:
+                raise C.LauncherError("Каталог не сообщил версию сборки.")
+            data = net.bytes(url)
             ok, why = P.check_bytes(data, chk)
             if not ok:
                 raise C.LauncherError("«%s» скачалась с ошибкой: %s" % (title, why))
@@ -998,13 +1010,22 @@ class App:
             try:
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
-                return self._staged_import(tmp, net)
+                metadata = {"pack_origin": {"source": src, "id": pid, "title": title, "version": version, "date": date}} if version else None
+                return self._staged_import(tmp, net, metadata)
             finally:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
-        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True, cancellable=True)
+        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n if n else "Новой версии сборки нет.", independent=True, cancellable=True)
+
+    def update_modpack_copy(self, name):
+        """Install the newer provider version as a separate instance. Never mutate worlds."""
+        origin = self.meta(name).get("pack_origin") or {}
+        if not origin.get("version") or origin.get("source") not in ("Modrinth", "CurseForge"):
+            raise C.LauncherError("Источник сборки не сохранён. Установи её из каталога вручную.")
+        return self.modpack_install({"source": origin["source"], "id": origin["id"], "title": origin.get("title", name),
+                                     "previous_version": origin["version"], "previous_date": origin.get("date")})
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
