@@ -444,3 +444,205 @@ def prepare_pack_upgrade(I, name, staged, new_name, metadata, cancel=lambda: Non
     cancel()
     return candidate
 
+def external_client_pack(I, net, source, pid, title, log):
+    """Install only supported, checksum-verified public client pack formats."""
+    import hashlib
+    import urllib.parse
+    cancel = getattr(net, "check_cancel", lambda: None)
+    def digest_file(url, checksum, algorithm, size=None):
+        cancel()
+        C.check_url(url)
+        if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{%d}" % (40 if algorithm == "sha1" else 32), checksum) or set(checksum) == {"0"}:
+            raise C.LauncherError("Провайдер не предоставил контрольную сумму файла.")
+        data = net.bytes(url)
+        if not data or (size is not None and len(data) != int(size)) or hashlib.new(algorithm, data).hexdigest().lower() != checksum.lower():
+            raise C.LauncherError("Контрольная сумма файла не совпала.")
+        return data
+
+    def get_manifest(url):
+        cancel()
+        C.check_url(url)
+        value = net.json(url)
+        if not isinstance(value, dict):
+            raise C.LauncherError("Некорректный манифест каталога.")
+        return value
+
+    if source == "FTB":
+        if not pid.isascii() or not pid.isdigit():
+            raise C.LauncherError("Некорректный ID FTB.")
+        base = "https://api.feed-the-beast.com/v1/modpacks/public/modpack/" + pid
+        pack = get_manifest(base)
+        versions = [v for v in pack.get("versions", []) if str(v.get("id", "")).isdigit() and not v.get("private") and str(v.get("type", "")).lower() == "release"]
+        if not versions:
+            raise C.LauncherError("FTB: нет доступной стабильной версии.")
+        v = max(versions, key=lambda row: (int(row.get("updated") or 0), int(row["id"])))
+        manifest = get_manifest(base + "/" + str(v["id"]))
+        targets = manifest.get("targets", [])
+        mc = next((t.get("version") for t in targets if t.get("type") == "game" and t.get("name") == "minecraft"), None)
+        loaders = [(t.get("name"), t.get("version")) for t in targets if t.get("type") == "modloader"]
+        if len(loaders) > 1 or (loaders and loaders[0][0] not in C.LOADERS):
+            raise C.LauncherError("FTB: нестандартный загрузчик.")
+        loader, pin = loaders[0] if loaders else ("vanilla", None)
+        rows = manifest.get("files")
+        if not mc or not isinstance(rows, list) or not rows or len(rows) > MAX_FILES:
+            raise C.LauncherError("FTB: неполный манифест.")
+        name = I.create(str(pack.get("name") or title), mc, loader, loader_version=pin)
+        gd = I.game_dir(name)
+        jobs, metas = [], []
+        for row in rows:
+            if row.get("serveronly") or row.get("optional"):
+                continue
+            parent = str(row.get("path") or "").replace(chr(92), "/")
+            if parent.startswith("./"):
+                parent = parent[2:]
+            if parent == ".":
+                parent = ""
+            fn = row.get("name")
+            if not isinstance(fn, str) or "/" in fn or chr(92) in fn:
+                raise C.LauncherError("FTB: неверное имя файла.")
+            rel = (parent.rstrip("/") + "/" if parent else "") + fn
+            dest = safe_path(gd, rel)
+            url, sha, size = row.get("url"), row.get("sha1"), row.get("size")
+            if not isinstance(url, str) or not url.startswith("https://"):
+                raise C.LauncherError("FTB: файл недоступен через разрешённую ссылку: " + fn)
+            jobs.append((dest, lambda u=url, h=sha, z=size: digest_file(u, h, "sha1", z)))
+            if rel.startswith("mods/") and fn.lower().endswith(".jar"):
+                metas.append({"filename": fn, "title": _title(fn), "src": ""})
+        if not jobs:
+            raise C.LauncherError("FTB: отсутствуют клиентские файлы.")
+        errs = _fetch_many(net, jobs, log)
+        if errs:
+            raise C.LauncherError("FTB: " + "; ".join(errs[:4]))
+        _record(I, name, metas)
+        return name
+
+    if source == "ATLauncher":
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", pid):
+            raise C.LauncherError("Некорректный ID ATLauncher.")
+        pack = get_manifest("https://api.atlauncher.com/v1/pack/" + pid).get("data", {})
+        versions = pack.get("versions", [])
+        version = next((str(v.get("version")) for v in versions if v.get("recommended") and v.get("version")), "")
+        if not version:
+            raise C.LauncherError("ATLauncher: нет рекомендованной версии.")
+        cdn = "https://download.nodecdn.net/containers/atl/"
+        base = cdn + "packs/" + urllib.parse.quote(pid, safe="") + "/versions/" + urllib.parse.quote(version, safe="") + "/"
+        manifest = get_manifest(base + "Configs.json")
+        if manifest.get("libraries") or (manifest.get("mainClass") or {}).get("mainClass") or (manifest.get("extraArguments") or {}).get("arguments"):
+            raise C.LauncherError("ATLauncher: сборка использует нестандартные компоненты.")
+        mc = manifest.get("minecraft")
+        ld = manifest.get("loader") or {}
+        loader = str(ld.get("type") or "vanilla").lower()
+        if loader not in C.LOADERS + ("vanilla",) or ld.get("choose"):
+            raise C.LauncherError("ATLauncher: загрузчик не поддерживается.")
+        pin = (ld.get("metadata") or {}).get("loader" if loader in ("fabric", "quilt") else "version")
+        if loader != "vanilla" and not pin:
+            raise C.LauncherError("ATLauncher: требуется точная версия загрузчика.")
+        name = I.create(str(pack.get("name") or title), mc, loader, loader_version=pin)
+        gd = I.game_dir(name)
+        if not manifest.get("noConfigs"):
+            cfg = manifest.get("configs") or {}
+            data = digest_file(base + "Configs.zip", cfg.get("sha1"), "sha1", cfg.get("filesize"))
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                extract_dir(z, "", gd)
+        jobs, metas = [], []
+        for row in manifest.get("mods", []):
+            if row.get("optional") and not row.get("recommended"):
+                continue
+            if row.get("client") is False:
+                continue
+            kind = row.get("type")
+            directory = {"mods": "mods", "resourcepack": "resourcepacks", "shaderpack": "shaderpacks"}.get(kind)
+            if not directory or row.get("library") or row.get("extractTo") or row.get("decompType"):
+                raise C.LauncherError("ATLauncher: нестандартный тип файла: " + str(kind))
+            fn = row.get("file")
+            if not isinstance(fn, str) or "/" in fn or chr(92) in fn:
+                raise C.LauncherError("ATLauncher: неверное имя файла.")
+            u = row.get("url")
+            mode = row.get("download")
+            if mode == "server" and isinstance(u, str) and not u.startswith(("https:", "http:", "//")):
+                u = cdn + u.lstrip("/")
+            elif mode != "direct":
+                raise C.LauncherError("ATLauncher: файл требует ручной загрузки.")
+            if not isinstance(u, str) or not u.startswith("https://"):
+                raise C.LauncherError("ATLauncher: небезопасная ссылка.")
+            h = row.get("md5")
+            dest = safe_path(gd, directory + "/" + fn)
+            if os.path.exists(dest):
+                raise C.LauncherError("ATLauncher: файлы сборки пересекаются.")
+            jobs.append((dest, lambda url=u, checksum=h: digest_file(url, checksum, "md5")))
+            if kind == "mods":
+                metas.append({"filename": fn, "title": row.get("name") or _title(fn), "src": ""})
+        errs = _fetch_many(net, jobs, log)
+        if errs:
+            raise C.LauncherError("ATLauncher: " + "; ".join(errs[:4]))
+        _record(I, name, metas)
+        return name
+
+    if source == "Technic":
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", pid):
+            raise C.LauncherError("Некорректный ID Technic.")
+        pack = get_manifest("https://api.technicpack.net/modpack/" + pid + "?build=multimc")
+        solder = pack.get("solder")
+        if not isinstance(solder, str) or not solder.startswith("https://"):
+            raise C.LauncherError("Technic: поддерживаются только Solder-сборки с проверяемыми архивами. Остальные импортируй вручную.")
+        base = solder.rstrip("/") + "/modpack/" + pid
+        info = get_manifest(base)
+        version = str(info.get("recommended") or "")
+        if not version or version not in info.get("builds", []):
+            raise C.LauncherError("Technic: нет рекомендованной версии.")
+        manifest = get_manifest(base + "/" + urllib.parse.quote(version, safe=""))
+        mc = manifest.get("minecraft")
+        rows = manifest.get("mods")
+        if not mc or not isinstance(rows, list) or not rows or len(rows) > MAX_FILES:
+            raise C.LauncherError("Technic: неполный манифест.")
+        # Process archives in staging, never execute legacy/custom pack code.
+        name = I.create(str(pack.get("displayName") or title), mc, "vanilla")
+        gd = I.game_dir(name)
+        seen = set()
+        total_size = 0
+        for row in rows:
+            data = digest_file(row.get("url"), row.get("md5"), "md5")
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for member in z.infolist():
+                    if member.is_dir():
+                        continue
+                    total_size += member.file_size
+                    if total_size > MAX_UNPACKED or len(seen) >= MAX_FILES:
+                        raise C.LauncherError("Technic: сборка слишком большая.")
+                    key = member.filename.replace(chr(92), "/").casefold()
+                    if key in seen:
+                        raise C.LauncherError("Technic: конфликт файлов в архивах.")
+                    seen.add(key)
+                extract_dir(z, "", gd)
+        profile = os.path.join(gd, "bin", "version.json")
+        if not os.path.isfile(profile):
+            raise C.LauncherError("Technic: нет поддерживаемого профиля загрузчика. Импортируй сборку через Prism.")
+        if os.path.exists(os.path.join(gd, "bin", "modpack.jar")):
+            raise C.LauncherError("Technic: старые изменённые игровые JAR не поддерживаются.")
+        with open(profile, encoding="utf-8") as f:
+            if os.path.getsize(profile) > 1024 * 1024:
+                raise C.LauncherError("Technic: слишком большой профиль.")
+            ver = json.load(f)
+        if ver.get("inheritsFrom") != mc:
+            raise C.LauncherError("Technic: версия профиля не совпадает.")
+        loaders = set()
+        prefixes = {"net.minecraftforge:forge:": "forge", "net.fabricmc:fabric-loader:": "fabric",
+                    "org.quiltmc:quilt-loader:": "quilt", "net.neoforged:neoforge:": "neoforge"}
+        for lib in ver.get("libraries", []):
+            coordinate = str(lib.get("name", ""))
+            for prefix, loader in prefixes.items():
+                if coordinate.startswith(prefix):
+                    pin = coordinate[len(prefix):]
+                    if loader == "forge" and pin.startswith(mc + "-"):
+                        pin = pin[len(mc) + 1:]
+                    loaders.add((loader, pin))
+        if len(loaders) != 1:
+            raise C.LauncherError("Technic: нестандартный профиль загрузчика.")
+        loader, pin = next(iter(loaders))
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", pin):
+            raise C.LauncherError("Technic: неверная версия загрузчика.")
+        I.update(name, loader=loader, loader_version=pin)
+        return name
+
+    raise C.LauncherError("Неизвестный каталог.")
+
