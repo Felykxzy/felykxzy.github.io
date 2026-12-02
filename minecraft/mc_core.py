@@ -741,6 +741,48 @@ class Launcher:
     def _vkey(v):
         return tuple(int(x) if x.isdigit() else 0 for x in re.split(r"[.\-]", v))
 
+    def loader_versions(self, mc, loader):
+        """List compatible loader versions without installing anything."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", mc):
+            raise LauncherError("Некорректная версия Minecraft.")
+        if loader == "vanilla":
+            return []
+        if loader in ("fabric", "quilt"):
+            base = FABRIC_META if loader == "fabric" else QUILT_META
+            rows = self.get_json("%s/versions/loader/%s" % (base, urllib.parse.quote(mc, safe="")))
+            out = []
+            for row in rows:
+                v = row.get("loader") or {}
+                ver = v.get("version", "")
+                if ver and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", ver):
+                    stable = v.get("stable", not any(x in ver.lower() for x in ("beta", "alpha", "pre", "rc")))
+                    out.append({"version": ver, "type": "release" if stable else "beta"})
+            return out
+        if loader not in ("forge", "neoforge"):
+            raise LauncherError("Неизвестный загрузчик.")
+        import xml.etree.ElementTree as ET
+        base = FORGE_MAVEN if loader == "forge" else NEO_MAVEN
+        rows = ET.fromstring(self.get(base + "/maven-metadata.xml")).findall(".//version")
+        if loader == "forge":
+            prefix = mc + "-"
+        else:
+            parts = mc.split(".")
+            if len(parts) < 2 or parts[0] != "1" or not all(x.isdigit() for x in parts):
+                return []
+            prefix = "%s.%s." % (parts[1], parts[2] if len(parts) > 2 else "0")
+        out = []
+        for row in reversed(rows):
+            ver = (row.text or "").strip()
+            if not ver.startswith(prefix):
+                continue
+            if loader == "forge":
+                ver = ver[len(prefix):]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", ver):
+                continue
+            kind = "alpha" if "alpha" in ver.lower() else "beta" if any(x in ver.lower() for x in ("beta", "pre", "rc")) else "release"
+            out.append({"version": ver, "type": kind})
+        return out
+
     def loader_version(self, mc, loader):
         if loader == "forge":
             promos = self.get_json(FORGE_PROMO).get("promos", {})

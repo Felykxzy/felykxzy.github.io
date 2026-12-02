@@ -261,7 +261,7 @@ class App:
                 # File watcher may observe an in-progress rename/replacement.
                 continue
             mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "pid": mm.get("pid", ""), "version_id": mm.get("version_id"), "size": size,
-                         "enabled": not off, "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
+                         "enabled": not off, "locked": base in (m.get("locked_mods") or []), "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
         bdir = os.path.join(self.I.path(name), "backups")
         # Legacy mod-backup directories may still exist here; never show them as worlds.
         backups = sorted((f for f in os.listdir(bdir) if f.lower().endswith(".zip")
@@ -431,13 +431,44 @@ class App:
 
     def remove_mod(self, name, fn):
         self._ensure_mutable(name)
-        self.I.remove_mod(name, fn)
+        self.meta(name)
         key = fn[:-9] if fn.lower().endswith(".disabled") else fn
+        if key in (self.meta(name).get("locked_mods") or []):
+            raise C.LauncherError("Сначала сними блокировку мода.")
+        self.I.remove_mod(name, fn)
         try:
             self.I.edit_meta(name, lambda d: d.pop(key, None))
         except OSError:
             pass
         self.touch()
+
+    def set_mod_locks(self, name, files, locked):
+        self._ensure_mutable(name)
+        m = self.meta(name)
+        have = {x["file"] for x in self.instance(name)["mods"]}
+        if any(f not in have for f in files):
+            raise C.LauncherError("Выбранный мод больше не существует.")
+        values = set(m.get("locked_mods") or [])
+        for f in files:
+            base = f.removesuffix(".disabled")
+            if locked:
+                values.add(base)
+            else:
+                values.discard(base)
+        self.I.update(name, locked_mods=sorted(values))
+        self.updates.pop(name, None)
+        self.touch()
+        return {"ok": True}
+
+    def set_update_channel(self, name, channel):
+        self._ensure_mutable(name)
+        self.meta(name)
+        if channel not in ("release", "beta", "alpha", "all"):
+            raise C.LauncherError("Неизвестный канал обновлений.")
+        self.I.update(name, update_channel=channel)
+        self.updates.pop(name, None)
+        self.touch()
+        return {"ok": True}
 
     def check_updates(self, name, quiet=False):
         m = self.meta(name)
@@ -450,22 +481,52 @@ class App:
             meta = {}
 
         def fn():
-            b = P.Builder(self.net_factory(), m["mc"], m["loader"], lambda s: None, base_opt=False)
+            net = self.net_factory()
+            b = P.Builder(net, m["mc"], m["loader"], lambda s: None, base_opt=False)
             out, bad = [], []
             have = set(self.I.mods(name))
+            locked = set(m.get("locked_mods") or [])
+            channel = m.get("update_channel", "all")
+            allowed = {"release": {"release"}, "beta": {"release","beta"}, "alpha": {"release","beta","alpha"}}.get(channel)
             for fn_, mm in meta.items():
-                if fn_ not in have or mm.get("src") != "Modrinth" or not mm.get("pid"):
+                src, pid = mm.get("src"), mm.get("pid")
+                if fn_ not in have or src not in ("Modrinth", "CurseForge") or not pid or fn_ in locked:
                     continue
                 try:
-                    v = b.mr_version(mm["pid"])
-                except Exception:
+                    if src == "Modrinth":
+                        rows = b.mr_versions(pid)
+                        versions = []
+                        for v in rows:
+                            files = [f for f in v.get("files", []) if f.get("filename", "").lower().endswith(".jar")]
+                            f = next((x for x in files if x.get("primary")), files[0] if files else None)
+                            if f:
+                                versions.append((v.get("id"), f["filename"], v.get("version_type"), v.get("date_published", "")))
+                    else:
+                        if not getattr(net, "cf_key", "") or m["loader"] not in P.CF_LOADER:
+                            continue
+                        rows = net.cf("/mods/%s/files" % pid, gameVersion=m["mc"], modLoaderType=P.CF_LOADER[m["loader"]], pageSize=50).get("data", [])
+                        versions = [(str(v["id"]), v["fileName"], {1:"release",2:"beta",3:"alpha"}.get(v.get("releaseType")), v.get("fileDate",""))
+                                    for v in rows if v.get("downloadUrl") and v.get("fileName","").lower().endswith(".jar")]
+                        if channel == "all":
+                            versions.sort(key=lambda v:v[2] != "release")
+                except Exception as e:
+                    if not quiet:
+                        self.log("Не проверен %s: %s" % (fn_, e), "err")
                     continue
-                if not v:
+                if not versions:
                     bad.append(fn_)
-                files = (v or {}).get("files") or []
-                f = next((x for x in files if x.get("primary")), files[0] if files else None)
-                if f and f["filename"] != fn_:
-                    out.append({"file": fn_, "title": mm["title"], "pid": mm["pid"], "new": f["filename"]})
+                    continue
+                eligible = [v for v in versions if allowed is None or v[2] in allowed]
+                if not eligible:
+                    continue
+                if channel != "all":
+                    eligible.sort(key=lambda v:v[3], reverse=True)
+                candidate = eligible[0]
+                old = next((v for v in versions if (mm.get("version_id") and str(v[0]) == str(mm["version_id"])) or v[1] == fn_), None)
+                if old and (old[0] is not None and str(old[0]) == str(candidate[0]) or old[3] and candidate[3] and old[3] > candidate[3]):
+                    continue
+                if candidate[1] != fn_ or (mm.get("version_id") and candidate[0] and str(candidate[0]) != str(mm["version_id"])):
+                    out.append({"file": fn_, "title": mm.get("title", fn_), "pid": pid, "source": src, "new": candidate[1], "version_id": candidate[0]})
             self.updates[name] = out
             self.incompat[name] = bad
             return out
@@ -482,20 +543,26 @@ class App:
             raise C.LauncherError("Сначала нажми «Проверить обновления».")
 
         def fn():
-            done = 0
+            done, failed = 0, []
             for u in todo:
-                b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
-                b.add_mr(u["pid"], u["title"], "обновление")
-                if not b.mods:
-                    continue
                 try:
                     self._ensure_mutable(name)
-                    ZL.install_mod_transaction(self.I, name, b, m, "Modrinth", str(u["pid"]), u["file"])
+                    current = self.meta(name)
+                    if u["file"].removesuffix(".disabled") in (current.get("locked_mods") or []):
+                        continue
+                    if (current["mc"], current["loader"]) != (m["mc"], m["loader"]):
+                        raise C.LauncherError("Версия сборки изменилась. Проверь обновления заново.")
+                    net = self.net_factory()
+                    src = u.get("source", "Modrinth")
+                    item = net.cf("/mods/" + str(u["pid"])).get("data") if src == "CurseForge" else {"id":u["pid"],"title":u["title"]}
+                    if not item:
+                        raise C.LauncherError("Мод не найден в каталоге.")
+                    ZL.add_one_mod(self.I, net, name, src, item, self.log, version_id=u.get("version_id"), replace_file=u["file"])
                     done += 1
-                except C.LauncherError as e:
+                except Exception as e:
                     self.log(str(e), "err")
-            # Recheck after partial success instead of silently discarding failed updates.
-            self.updates[name] = [u for u in todo if os.path.isfile(os.path.join(self.I.mods_dir(name), u["file"]))]
+                    failed.append(u)
+            self.updates[name] = failed
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
 

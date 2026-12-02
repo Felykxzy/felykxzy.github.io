@@ -158,6 +158,17 @@ def install_mod_transaction(I, name, builder, instance, source, pid, replace_fil
                 remove.add(fn)
         if replace_file:
             remove.add(replace_file)
+        # Locks protect against both direct replacement and indirect dependency updates.
+        locked = set(instance.get("locked_mods") or [])
+        for fn in sorted(remove):
+            base = fn.removesuffix(".disabled")
+            if base not in locked:
+                continue
+            if fn in old_enabled and fn in newfiles and C.sha1_file(os.path.join(md, fn)) == C.sha1_file(os.path.join(target, fn)) and fn != replace_file:
+                del newfiles[fn]
+                remove.discard(fn)
+                continue
+            raise C.LauncherError("Мод заблокирован: " + base + ". Сначала сними блокировку обновлений.")
         if required_dep:
             # Repair is additive: never replace, enable, or downgrade an existing mod.
             for fn in sorted(remove):
