@@ -1,4 +1,10 @@
-# Zexora Launcher 2.1.0
+# Zexora Launcher 2.1.1
+
+### 2.1.1 — Font Fix
+- Select an installed UI and console font with verified Latin, Russian and Ukrainian glyphs; register Windows system fonts explicitly in Qt offscreen mode.
+- Use a single verified family in the Qt stylesheet. AutoTest fails if styled widget fonts cannot render the required alphabet and includes font-check logs with screenshots.
+- No fonts are redistributed. Emoji coverage and actual screenshot appearance are checked separately.
+
 
 ### 2.1.0 — Modpack Update
 - Select exact public modpack versions from Modrinth, CurseForge, FTB, ATLauncher and Technic Solder. CurseForge requires an authorized API key. External installation remains experimental and unsupported formats are rejected.

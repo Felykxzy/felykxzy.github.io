@@ -1,30 +1,34 @@
-name: Torchlight — снимки настоящего окна
+name: Zexora — снимки настоящего окна
 on: workflow_dispatch
 jobs:
   shot:
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
     env:
       PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+      ZEKSI_OFFLINE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - shell: pwsh
         run: |
-          pip install PySide6 pillow | Out-Null
-          New-Item -ItemType Directory -Force shots | Out-Null
-          $env:ZEKSI_ROOT = "$env:RUNNER_TEMP\zl"
-          python minecraft/zeksi_qt.py --shots shots/ru-dark ru dark 2>&1 | Tee-Object -FilePath shots/log-ru.txt
-          python minecraft/zeksi_qt.py --shots shots/en-light en light 2>&1 | Tee-Object -FilePath shots/log-en.txt
-          python minecraft/zeksi_qt.py --shots shots/uk-dark uk dark 2>&1 | Tee-Object -FilePath shots/log-uk.txt
-          Get-ChildItem -Recurse shots | Select-Object -First 60
-      - shell: bash
-        run: |
-          git config user.name "github-actions"; git config user.email "actions@github.com"
-          git checkout --orphan launcher-shots
-          git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f shots
-          git commit -qm "снимки окна"
-          git push -f origin launcher-shots
+          python -m pip install PySide6 pillow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($mode in @("ru-dark", "en-light", "uk-dark")) {
+            $lang, $theme = $mode.Split("-")
+            $env:ZEKSI_ROOT = "$env:RUNNER_TEMP\zl-$mode"
+            New-Item -ItemType Directory -Force "shots/$mode" | Out-Null
+            python minecraft/zeksi_qt.py --shots "shots/$mode" $lang $theme 2>&1 | Tee-Object -FilePath "shots/$mode/font-check.log"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Select-String -Path "shots/$mode/font-check.log" -SimpleMatch "Font check: OK" -Quiet)) { exit 1 }
+            if (-not (Test-Path "shots/$mode/1-library.png")) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zexora-ui-screenshots
+          path: shots/
+          if-no-files-found: warn

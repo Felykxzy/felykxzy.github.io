@@ -21,7 +21,7 @@ import mc_update as UPD  # noqa: E402
 from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
 
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
-from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QRadialGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
+from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QRadialGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QFontDatabase, QRawFont, QKeySequence,  # noqa: E402
                            QShortcut, QDesktopServices, QPolygonF)
 from PySide6.QtCore import QUrl, QFileSystemWatcher  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,  # noqa: E402
@@ -42,7 +42,7 @@ PAL = {
 }
 
 QSS = """
-* { font-family: "Segoe UI", "Manrope", "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; }
+* { font-family: "@ui_font"; font-size: 13px; }
 QWidget { color: @ink; }
 QMainWindow, QDialog, #root { background: @bg; }
 #side { background: @side; border-right: 1px solid @line; }
@@ -111,9 +111,14 @@ QMessageBox { background: @bg; }
 """
 
 
+UI_FONT = "Sans Serif"
+MONO_FONT = "Monospace"
+FONT_SAMPLE = "Zexora 0123456789 ABC xyz АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ абвгдеёжзийклмнопрстуфхцчшщъыьэюя ЄІЇҐ єіїґ"
+
+
 def make_qss(name):
     p = PAL[name]
-    s = QSS
+    s = QSS.replace("@ui_font", UI_FONT)
     for k in sorted(p, key=len, reverse=True):
         s = s.replace("@" + k, p[k])
     return s
@@ -1059,7 +1064,7 @@ class InstancePage(QWidget):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(800)
-        self.log.setStyleSheet("QPlainTextEdit{font-family:Consolas,'DejaVu Sans Mono',monospace;font-size:12px;}")
+        self.log.setStyleSheet('QPlainTextEdit{font-family:"%s";font-size:12px;}' % MONO_FONT)
         l4.addWidget(self.log)
         self.tabs.addTab(t4, T("tab_log"))
         # настройки сборки
@@ -2846,7 +2851,7 @@ class MainWindow(QMainWindow):
         self.console.setReadOnly(True)
         self.console.setMaximumBlockCount(500)
         self.console.setFixedHeight(170)
-        self.console.setStyleSheet("QPlainTextEdit{font-family:Consolas,'DejaVu Sans Mono',monospace;font-size:12px;border-radius:0;border-left:none;border-right:none;}")
+        self.console.setStyleSheet('QPlainTextEdit{font-family:"%s";font-size:12px;border-radius:0;border-left:none;border-right:none;}' % MONO_FONT)
         self.console.hide()
         right.addWidget(self.console)
         main.addLayout(right, 1)
@@ -3287,9 +3292,64 @@ def make_app(root=None):
     return ENG.App(root=root)
 
 
+def font_has_text(font):
+    raw = QRawFont.fromFont(font)
+    return raw.isValid() and all(raw.glyphIndexesForString(FONT_SAMPLE))
+
+
+def select_fonts(qa):
+    """Use installed fonts, including explicit Windows registrations for headless Qt."""
+    global UI_FONT, MONO_FONT
+    if sys.platform == "win32" and qa.platformName() == "offscreen":
+        folder = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+        for fn in ("segoeui.ttf", "segoeuib.ttf", "segoeuisl.ttf", "arial.ttf",
+                   "arialbd.ttf", "consola.ttf", "consolab.ttf"):
+            path = os.path.join(folder, fn)
+            if os.path.isfile(path):
+                QFontDatabase.addApplicationFont(path)
+    families = set(QFontDatabase.families())
+    def usable(family):
+        if family not in families:
+            return False
+        normal = QFont(family, 10)
+        bold = QFont(normal)
+        bold.setWeight(QFont.Weight.Bold)
+        return font_has_text(normal) and font_has_text(bold)
+    preferred = ("Segoe UI", "Noto Sans", "DejaVu Sans", "Arial", "Helvetica", "Liberation Sans")
+    UI_FONT = next((name for name in preferred if usable(name)), "")
+    if not UI_FONT:
+        UI_FONT = next((name for name in sorted(families) if usable(name)), "")
+    if not UI_FONT:
+        UI_FONT = qa.font().family() or "Sans Serif"
+    MONO_FONT = next((name for name in ("Consolas", "DejaVu Sans Mono", "Noto Sans Mono", "Menlo", "Liberation Mono") if usable(name)), UI_FONT)
+    qa.setFont(QFont(UI_FONT, 10))
+    return UI_FONT
+
+
+def verify_ui_fonts():
+    """Check the actual styled widget font, not just the requested family name."""
+    for role in ("h1", "h2", "muted"):
+        probe = QLabel(FONT_SAMPLE)
+        probe.setProperty("role", role)
+        probe.ensurePolished()
+        if not font_has_text(probe.font()):
+            raise RuntimeError("Font coverage failed: %s / %s" % (role, probe.font().family()))
+    probe = QPlainTextEdit(FONT_SAMPLE)
+    probe.setStyleSheet('QPlainTextEdit{font-family:"%s";font-size:12px;}' % MONO_FONT)
+    probe.ensurePolished()
+    if not font_has_text(probe.font()):
+        raise RuntimeError("Console font coverage failed: " + MONO_FONT)
+    say("Font check: OK; UI=%s; mono=%s; Latin/Russian/Ukrainian" % (UI_FONT, MONO_FONT))
+
+
 def start_qt(argv):
     global BUS
+    if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        folder = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+        if os.path.isdir(folder):
+            os.environ.setdefault("QT_QPA_FONTDIR", folder)
     qa = QApplication.instance() or QApplication(argv)
+    select_fonts(qa)
     qa.setApplicationName("Zexora")
     qa.setWindowIcon(app_icon())
     BUS = Bus()
@@ -3328,6 +3388,7 @@ def shots(outdir, lang="ru", theme="dark"):
     demo_state(app)
     app.cfg.update(lang=lang, theme=theme)
     w = build_window(qa, app)
+    verify_ui_fonts()
     w.resize(1240, 800)
     w.show()
     pump(qa, 10)
@@ -3395,6 +3456,7 @@ def selftest():
         for theme in ("dark", "light"):
             app.cfg.update(lang=lang, theme=theme)
             w = build_window(qa, app)
+            verify_ui_fonts()
             w.show()
             pump(qa, 4)
             w.open_instance("Выживание с магией")

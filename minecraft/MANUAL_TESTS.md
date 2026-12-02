@@ -39,3 +39,8 @@ Record OS/version, release commit, outcome and redacted logs. Do not share token
 - [ ] Inspect update preview, cancel, then choose a newer version; confirm backup and protected worlds.
 - [ ] Import a closed Prism/MultiMC instance directory; verify source unchanged and worlds/mods copied; reject links and unsupported components.
 - [ ] Verify server-only and conditional dependencies do not appear as unconditional missing client mods.
+
+## 2.1.1 — Font Fix
+
+- [ ] Review RU/UK/EN screenshot artifacts visually, including menu, headings and console.
+- [ ] Verify installed Windows, macOS and Linux UI fonts. Emoji coverage depends on the platform.
