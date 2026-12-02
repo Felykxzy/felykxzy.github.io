@@ -165,4 +165,4 @@ jobs:
           for f in Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz; do test -s "$f"; done
           sha256sum Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz > SHA256SUMS.txt
           gh release delete launcher --yes --cleanup-tag || true
-          gh release create launcher Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Zexora 2.0.1 (Windows, macOS, Linux)" --notes "Стабильный патч 2.0.1. Обновлены обозначение версии, ссылки и документация; усилена защита сетевых запросов. Имена файлов сохранены для совместимости. build: $GITHUB_SHA"
+          gh release create launcher Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Zexora 2.0.2 (Windows, macOS, Linux)" --notes "Версия 2.0.2: варианты исправления конфликтов модов, обновление сборок с резервной копией, экспериментальная установка совместимых FTB/ATLauncher/Technic Solder. Автоматические проверки сборки пройдены; реальные модпаки требуют ручной проверки. Имена файлов сохранены для совместимости. build: $GITHUB_SHA"

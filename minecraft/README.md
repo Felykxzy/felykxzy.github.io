@@ -1,4 +1,11 @@
-# Zexora Launcher 2.0.1
+# Zexora Launcher 2.0.2
+
+### 2.0.2
+- Reversible, user-confirmed conflict resolution options.
+- Managed in-place modpack upgrades with a separate backup, preserving local files and refusing overlapping edits. Existing packs without an original manifest require a separate install.
+- Experimental FTB, ATLauncher and Technic Solder installation for supported public manifests with checksums; unsupported/custom formats require manual import.
+- AI service configuration is unchanged. Real-world compatibility is still subject to testing.
+
 
 **Стабильная версия** · Windows / macOS / Linux
 
