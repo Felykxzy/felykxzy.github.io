@@ -36,11 +36,16 @@ async function reserve(db, day, bucket, limit){
 export default {
   async fetch(request, env){
     const url=new URL(request.url);
-    const ready=env.ENABLED==="true" && !!env.OPENROUTER_API_KEY && !!env.QUOTA_SALT && !!env.DB &&
-       typeof env.MODEL==="string" && (env.MODEL==="openrouter/free" || env.MODEL.endsWith(":free"));
+    let gateway;
+    try {
+      const u=new URL(env.OLLAMA_GATEWAY_URL);
+      if(u.protocol==="https:" && !u.username && !u.password && !u.search && !u.hash && u.pathname==="/v1/mods" && !u.port)gateway=u.href;
+    }catch{}
+    const ready=env.ENABLED==="true" && !!gateway && !!env.OLLAMA_GATEWAY_SECRET &&
+       !!env.QUOTA_SALT && !!env.DB;
     if(url.pathname==="/health" && request.method==="GET")return reply(ready?200:503,{service:"zexora-shared-ai",enabled:ready});
     if(url.pathname!=="/v1/mods" || request.method!=="POST")return reply(404,{error:"Not found"});
-    // No paid model and no enabled-by-default public proxy.
+    // No enabled-by-default public proxy. Local gateway only.
     if(!ready)return reply(503,{error:"Shared AI unavailable"});
     let body;
     try{ body=await readLimited(request,8192); }catch{return reply(400,{error:"Invalid request"});}
@@ -57,19 +62,16 @@ export default {
       if(!await reserve(env.DB,day,bucket,3))return reply(429,{error:"Daily client quota exceeded"});
       if(!await reserve(env.DB,day,"global",daily))return reply(429,{error:"Daily service quota exceeded"});
       // Count even failed upstream requests to bound abuse. Never log IP, prompts, or API keys.
-      const system="Suggest real Minecraft mods by exact Modrinth names for the requested game version and loader. Only JSON object with mods (array of strings), genres (array of allowed genre names), note (short text). No markdown. Allowed genres: "+genres.join(", ");
-      const content=JSON.stringify({wish:body.wish,minecraft:body.minecraft,loader:body.loader,want:body.want});
-      const upstream=await fetch("https://openrouter.ai/api/v1/chat/completions",{
-        method:"POST",redirect:"error",signal:AbortSignal.timeout(25000),
-        headers:{"Authorization":"Bearer "+env.OPENROUTER_API_KEY,"Content-Type":"application/json","X-Title":"Zexora"},
-        body:JSON.stringify({model:env.MODEL,temperature:0.3,max_tokens:1200,messages:[{role:"system",content:system},{role:"user",content}]})
+      const upstream=await fetch(gateway,{
+        method:"POST",redirect:"error",signal:AbortSignal.timeout(75000),
+        headers:{"Authorization":"Bearer "+env.OLLAMA_GATEWAY_SECRET,"Content-Type":"application/json"},
+        body:JSON.stringify({wish:body.wish,minecraft:body.minecraft,loader:body.loader,want:body.want})
       });
-      if(!upstream.ok)return reply(502,{error:"Model unavailable"});
-      const r=await upstream.json();
-      const answer=JSON.parse(String(r.choices?.[0]?.message?.content||"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));
+      if(!upstream.ok)return reply(upstream.status===429?429:502,{error:"Local model unavailable or busy"});
+      const answer=await readLimited(upstream,32768);
       const mods=(Array.isArray(answer.mods)?answer.mods:[]).filter(x=>typeof x==="string"&&x.trim()&&x.length<60&&!x.includes(",")).slice(0,body.want);
       const gs=(Array.isArray(answer.genres)?answer.genres:[]).filter(x=>genres.includes(x)).slice(0,genres.length);
-      const note=typeof answer.note==="string"?answer.note.slice(0,300):"";
+      const note="";
       if(!mods.length&&!gs.length)return reply(502,{error:"Empty model response"});
       return reply(200,{choices:[{message:{content:JSON.stringify({mods,genres:gs,note})}}]});
     }catch{return reply(503,{error:"Shared AI unavailable"});}
