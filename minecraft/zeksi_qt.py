@@ -375,9 +375,11 @@ def paint_cover(p, w, h, name):
 
 
 class Cover(QWidget):
-    def __init__(self, name, h=104, radius=14, round_all=False):
+    def __init__(self, name, h=104, radius=14, round_all=False, icon_path=""):
         super().__init__()
         self.name = name
+        self.icon_path = icon_path
+        self.custom_icon = QPixmap(icon_path) if icon_path else QPixmap()
         self.radius = radius
         self.round_all = round_all
         self.setFixedHeight(h)
@@ -390,6 +392,10 @@ class Cover(QWidget):
         path.addRoundedRect(QRectF(0, 0, self.width(), self.height() + (0 if self.round_all else rr)), rr, rr)
         p.setClipPath(path)
         paint_cover(p, self.width(), self.height(), self.name)
+        if not self.custom_icon.isNull():
+            sz = min(self.width(), self.height()) - 16
+            pm = self.custom_icon.scaled(sz, sz, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap((self.width()-pm.width())//2, (self.height()-pm.height())//2, pm)
 
 
 def cube_pixmap(size):
@@ -469,7 +475,7 @@ class Card(QFrame):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        v.addWidget(Cover(m["name"], 104, 13))
+        v.addWidget(Cover(m["name"], 104, 13, icon_path=m.get("icon_path","")))
         body = QWidget()
         b = QVBoxLayout(body)
         b.setContentsMargins(14, 10, 14, 12)
@@ -1034,6 +1040,14 @@ class InstancePage(QWidget):
         r3.addWidget(btn(T("open_backups"), "", lambda: self.win.guard(lambda: self.win.app.open_folder(self.name, "backups"))))
         r3.addStretch(1)
         l3.addLayout(r3)
+        l3.addWidget(lab(T("worlds_list"), "h3"))
+        self.world_list = QListWidget()
+        l3.addWidget(self.world_list, 1)
+        wrow = QHBoxLayout()
+        wrow.addWidget(btn(T("world_datapacks"), "", self.show_datapacks))
+        wrow.addWidget(btn(T("open_worlds"), "", lambda: self.win.guard(lambda:self.win.app.open_folder(self.name,"worlds"))))
+        wrow.addStretch(1)
+        l3.addLayout(wrow)
         l3.addWidget(lab(T("backups_title"), "h3"))
         self.backups = QListWidget()
         l3.addWidget(self.backups, 1)
@@ -1113,6 +1127,36 @@ class InstancePage(QWidget):
         l6.addWidget(btn(T("ver_change"), "primary", self.change_ver), 0, Qt.AlignmentFlag.AlignLeft)
         l6.addStretch(1)
         self.tabs.addTab(t6, T("components"))
+        extra = QWidget()
+        el = QVBoxLayout(extra)
+        el.setContentsMargins(0,8,0,0)
+        form = QFormLayout()
+        self.group_name = QLineEdit()
+        self.group_name.setMaxLength(80)
+        form.addRow(T("instance_group"),self.group_name)
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText(T("instance_notes"))
+        form.addRow(T("instance_notes"),self.notes)
+        el.addLayout(form)
+        er = QHBoxLayout()
+        er.addWidget(btn(T("save"),"primary",self.save_details))
+        er.addWidget(btn(T("custom_icon"),"",self.choose_icon))
+        er.addWidget(btn(T("reset_icon"),"",self.reset_icon))
+        er.addWidget(btn(T("prune_backups"),"",self.prune_backups))
+        er.addStretch(1)
+        el.addLayout(er)
+        self.tabs.addTab(extra,T("instance_details"))
+        screen = QWidget()
+        sl = QVBoxLayout(screen)
+        sr = QHBoxLayout()
+        sr.addWidget(btn(T("refresh"),"",self.refresh_screenshots))
+        sr.addWidget(btn(T("open_screenshots"),"",lambda:self.win.guard(lambda:self.win.app.open_folder(self.name,"screenshots"))))
+        sr.addStretch(1)
+        sl.addLayout(sr)
+        self.screenshot_list = QListWidget()
+        self.screenshot_list.itemDoubleClicked.connect(self.open_screenshot)
+        sl.addWidget(self.screenshot_list,1)
+        self.tabs.addTab(screen,T("screenshots"))
 
     # ---- данные
     def load(self, name, tab=0):
@@ -1163,11 +1207,12 @@ class InstancePage(QWidget):
         self.rpacks.set_data(d.get("resourcepacks", []))
         self.servers_tab.set_data(d.get("servers", []))
         self.mem_hint.setText(T("mem_hint", d.get("mem_hint", 4096)))
-        if self.cover_w is None or self.cover_w.name != m["name"]:
+        icon_path = self.win.app.instance_icon(self.name)
+        if self.cover_w is None or self.cover_w.name != m["name"] or self.cover_w.icon_path != icon_path:
             if self.cover_w is not None:
                 self.cover_w.setParent(None)
                 self.cover_w.deleteLater()
-            self.cover_w = Cover(m["name"], 84, 14, True)
+            self.cover_w = Cover(m["name"], 84, 14, True, icon_path=icon_path)
             self.cover_w.setFixedWidth(150)
             self.cover_holder.addWidget(self.cover_w)
         self.play_b.setEnabled(not d["running"])
@@ -1182,6 +1227,17 @@ class InstancePage(QWidget):
         inc = d.get("incompat") or []
         self.inc_b.setVisible(bool(inc))
         self.inc_b.setText(T("disable_incompat_n", len(inc)))
+        world = self.world_list.currentItem().text() if self.world_list.currentItem() else ""
+        names = self.win.app.world_names(self.name)
+        if [self.world_list.item(i).text() for i in range(self.world_list.count())] != names:
+            self.world_list.clear()
+            self.world_list.addItems(names)
+            if world in names:
+                self.world_list.setCurrentRow(names.index(world))
+        if first:
+            self.group_name.setText(m.get("group",""))
+            self.notes.setPlainText(m.get("notes",""))
+            self.refresh_screenshots()
         self.backups.clear()
         for b in d["backups"]:
             self.backups.addItem(b)
@@ -1455,6 +1511,59 @@ class InstancePage(QWidget):
             self.win.guard(lambda r=r: self.win.app.remove_mod(self.name, self.mods[r]["file"]))
         self.win.toast(T("removed_n", len(rows)), "ok")
 
+    def save_details(self):
+        if self.win.guard(lambda:self.win.app.set_instance_details(self.name,self.group_name.text(),self.notes.toPlainText())) is not None:
+            self.win.toast(T("saved"),"ok")
+
+    def choose_icon(self):
+        path,_ = QFileDialog.getOpenFileName(self,T("custom_icon"),"","Images (*.png *.jpg *.jpeg *.webp)")
+        if path and self.win.guard(lambda:self.win.app.set_instance_icon(self.name,path)) is not None:
+            self.cover_w.icon_path = ""
+            self.refresh()
+
+    def reset_icon(self):
+        if self.win.guard(lambda:self.win.app.set_instance_icon(self.name)) is not None:
+            self.refresh()
+
+    def prune_backups(self):
+        if self.win.ask(T("prune_confirm"),T("prune_backups")):
+            self.win.guard(lambda:self.win.app.prune_mod_backups(self.name,10))
+
+    def refresh_screenshots(self):
+        self.screenshot_list.clear()
+        self.screenshot_list.addItems(self.win.app.screenshots(self.name))
+
+    def open_screenshot(self,item):
+        path = self.win.guard(lambda:self.win.app.screenshot_path(self.name,item.text()))
+        if path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def show_datapacks(self):
+        item = self.world_list.currentItem()
+        if item is None:
+            self.win.toast(T("pick_world"),"err")
+            return
+        world = item.text()
+        d = QDialog(self)
+        d.setWindowTitle(T("world_datapacks") + " — " + world)
+        d.resize(550,380)
+        v = QVBoxLayout(d)
+        entries = QListWidget()
+        v.addWidget(entries,1)
+        def update():
+            entries.clear()
+            rows = self.win.guard(lambda:self.win.app.world_datapacks(self.name,world))
+            if rows:
+                entries.addItems(rows)
+        def install():
+            path,_ = QFileDialog.getOpenFileName(d,T("add_datapack"),"","ZIP (*.zip)")
+            if path:
+                self.win.guard(lambda:self.win.app.import_datapack(self.name,world,path))
+                update()
+        v.addWidget(btn(T("add_datapack"),"primary",install))
+        update()
+        d.exec()
+
     def backup(self):
         self.win.guard(lambda: self.win.app.backup(self.name))
 
@@ -1578,6 +1687,10 @@ class LibraryPage(QWidget):
         self.q.setFixedWidth(260)
         self.q.textChanged.connect(self.render)
         top.addWidget(self.q)
+        self.group_filter = QComboBox()
+        self.group_filter.addItem(T("groups_all"), "")
+        self.group_filter.currentIndexChanged.connect(self.render)
+        top.addWidget(self.group_filter)
         top.addWidget(btn(T("import"), "", win.import_dialog, T("import_tip")))
         top.addWidget(btn("+  " + T("new_inst"), "primary", win.go_create))
         v.addLayout(top)
@@ -1610,6 +1723,14 @@ class LibraryPage(QWidget):
 
     def set_data(self, insts):
         self.insts = insts
+        group = self.group_filter.currentData()
+        self.group_filter.blockSignals(True)
+        self.group_filter.clear()
+        self.group_filter.addItem(T("groups_all"), "")
+        for value in sorted({m.get("group","") for m in insts if m.get("group")}):
+            self.group_filter.addItem(value,value)
+        self.group_filter.setCurrentIndex(max(0,self.group_filter.findData(group)))
+        self.group_filter.blockSignals(False)
         self.render()
 
     def render(self):
@@ -1620,8 +1741,9 @@ class LibraryPage(QWidget):
             if wd:
                 wd.setParent(None)
                 wd.deleteLater()
-        items = self.insts
-        self.empty.setVisible(not items)
+        group = self.group_filter.currentData()
+        items = [m for m in self.insts if not group or m.get("group")==group]
+        self.empty.setVisible(not self.insts)
         self.cap.setVisible(bool(items))
         if items:
             last = max(items, key=lambda m: m.get("last", 0))

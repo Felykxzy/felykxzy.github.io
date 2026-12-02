@@ -130,3 +130,22 @@ with tempfile.TemporaryDirectory() as td:
     C.redact_game_reports(td,("sample-secret-token",),__import__("time").time()-1)
     with open(p,encoding="utf-8") as f:assert f.read()=="fatal --accessToken [REDACTED]"
 print("Game crash report credential scrubbing verified")
+
+# Local instance organization and safe datapack import.
+with tempfile.TemporaryDirectory() as td:
+    import zeksi_app as Z
+    app=Z.App(root=td)
+    n=app.I.create("Organization","1.21.1","fabric")
+    app.set_instance_details(n,"Survival","notes")
+    assert app.meta(n)["notes"]=="notes" and app.state()["instances"][0]["group"]=="Survival"
+    world=os.path.join(app.I.game_dir(n),"saves","World")
+    os.makedirs(world)
+    with open(os.path.join(world,"level.dat"),"wb") as f:f.write(b"level")
+    assert app.world_names(n)==["World"]
+    pack=os.path.join(td,"test.zip")
+    with zipfile.ZipFile(pack,"w") as z:z.writestr("pack.mcmeta",'{"pack":{"description":"test","pack_format":48}}')
+    app.import_datapack(n,"World",pack)
+    assert app.world_datapacks(n,"World")==["test.zip"]
+    try:app.import_datapack(n,"World",pack);assert False
+    except C.LauncherError:pass
+print("Instance details and datapack import verified")

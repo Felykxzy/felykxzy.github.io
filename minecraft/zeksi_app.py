@@ -227,6 +227,7 @@ class App:
         insts = []
         for i in self.I.list():
             insts.append({"name": i["name"], "mc": i["mc"], "loader": i["loader"], "mem": i.get("mem", 4096), "jvm_args": i.get("jvm_args", ""), "mods": len(self.I.mods(i["name"])),
+                          "group": i.get("group", ""), "icon_path": self.instance_icon(i["name"]),
                           "last": i.get("last_played", 0), "played": int(i.get("played", 0)), "created": i.get("created", 0), "running": self.running(i["name"])})
         s = self.A.data.get("selected", 0)
         accs = [{"i": n, "name": a["name"], "type": a["type"], "selected": n == s} for n, a in enumerate(self.A.list)]
@@ -1130,10 +1131,107 @@ class App:
             raise C.LauncherError("Не получилось открыть файл со скином.")
         X.upload_skin(acc, data, variant)
 
+    def instance_icon(self, name):
+        path = os.path.join(self.I.path(name), "icon.png")
+        return path if os.path.isfile(path) and not os.path.islink(path) else ""
+
+    def set_instance_details(self, name, group, notes):
+        self.meta(name)
+        self._ensure_mutable(name)
+        group = "".join(c for c in str(group).strip() if c.isprintable())[:80]
+        notes = str(notes)[:20000]
+        self.I.update(name, group=group, notes=notes)
+        self.touch()
+        return {"ok": True}
+
+    def set_instance_icon(self, name, path=None):
+        self.meta(name)
+        self._ensure_mutable(name)
+        dest = os.path.join(self.I.path(name), "icon.png")
+        if not path:
+            if os.path.lexists(dest):
+                os.unlink(dest)
+        else:
+            from PIL import Image
+            import tempfile
+            if os.path.getsize(path) > 16 * 1024 * 1024:
+                raise C.LauncherError("Изображение слишком большое.")
+            with Image.open(path) as im:
+                if im.width * im.height > 16000000:
+                    raise C.LauncherError("Изображение слишком большое.")
+                im.thumbnail((512,512))
+                fd, tmp = tempfile.mkstemp(prefix=".icon-", dir=self.I.path(name))
+                os.close(fd)
+                try:
+                    im.convert("RGBA").save(tmp, format="PNG")
+                    os.replace(tmp, dest)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+        self.touch()
+        return {"ok": True}
+
+    def world_names(self, name):
+        self.meta(name)
+        root = os.path.join(self.I.game_dir(name), "saves")
+        if not os.path.isdir(root):
+            return []
+        return sorted(n for n in os.listdir(root) if os.path.isdir(os.path.join(root,n)) and
+                      not os.path.islink(os.path.join(root,n)) and os.path.isfile(os.path.join(root,n,"level.dat")))
+
+    def world_datapacks(self, name, world):
+        if world not in self.world_names(name):
+            raise C.LauncherError("Мир не найден.")
+        root = K.safe_path(self.I.game_dir(name), "saves/" + world + "/datapacks")
+        if not os.path.isdir(root):
+            return []
+        return sorted(n for n in os.listdir(root) if not os.path.islink(os.path.join(root,n)) and
+                      (os.path.isdir(os.path.join(root,n)) or n.lower().endswith(".zip")))
+
+    def import_datapack(self, name, world, path):
+        self._ensure_mutable(name)
+        if world not in self.world_names(name):
+            raise C.LauncherError("Мир не найден.")
+        if not path.lower().endswith(".zip") or not zipfile.is_zipfile(path):
+            raise C.LauncherError("Выбери ZIP датапак.")
+        with zipfile.ZipFile(path) as z:
+            if "pack.mcmeta" not in z.namelist():
+                raise C.LauncherError("В ZIP нет pack.mcmeta в корне.")
+        root = K.safe_path(self.I.game_dir(name), "saves/" + world + "/datapacks")
+        os.makedirs(root, exist_ok=True)
+        dest = K.safe_path(root, os.path.basename(path))
+        if os.path.lexists(dest):
+            raise C.LauncherError("Датапак с таким именем уже есть.")
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix=".datapack-", dir=root)
+        try:
+            with os.fdopen(fd,"wb") as dst, open(path,"rb") as src:
+                shutil.copyfileobj(src,dst)
+            os.rename(tmp,dest)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self.touch()
+        return {"ok": True}
+
+    def screenshots(self, name):
+        self.meta(name)
+        root = os.path.join(self.I.game_dir(name), "screenshots")
+        if not os.path.isdir(root):
+            return []
+        files = [n for n in os.listdir(root) if n.lower().endswith((".png",".jpg",".jpeg")) and
+                 os.path.isfile(os.path.join(root,n)) and not os.path.islink(os.path.join(root,n))]
+        return sorted(files, reverse=True)
+
+    def screenshot_path(self, name, filename):
+        if filename not in self.screenshots(name):
+            raise C.LauncherError("Скриншот не найден.")
+        return K.safe_path(self.I.game_dir(name), "screenshots/" + filename)
+
     def open_folder(self, name, sub=""):
         self.meta(name)
         d = {"backups": os.path.join(self.I.path(name), "backups"), "shader": os.path.join(self.I.game_dir(name), "shaderpacks"),
-             "resourcepack": os.path.join(self.I.game_dir(name), "resourcepacks")}.get(sub) or self.I.game_dir(name)
+             "resourcepack": os.path.join(self.I.game_dir(name), "resourcepacks"), "screenshots": os.path.join(self.I.game_dir(name), "screenshots"), "worlds": os.path.join(self.I.game_dir(name), "saves")}.get(sub) or self.I.game_dir(name)
         os.makedirs(d, exist_ok=True)
         try:
             if os.name == "nt":
