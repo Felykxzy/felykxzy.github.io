@@ -3043,6 +3043,21 @@ class MainWindow(QMainWindow):
             def manage():
                 dialog.reject()
                 self.open_instance(name)
+            def resolve_conflicts():
+                def ready(plans):
+                    if not plans:
+                        self.toast(T("conflict_no_plan"), "err")
+                        return
+                    labels = [" + ".join(plan) for plan in plans]
+                    selected, ok = QInputDialog.getItem(self, T("conflict_plans"), T("conflict_plans"), labels, 0, False)
+                    if not ok:
+                        return
+                    if self.ask(T("conflict_confirm") + "\n" + selected, T("conflict_plans")):
+                        if self.guard(lambda: self.app.apply_conflict_plan(name, plans[labels.index(selected)])) is not None:
+                            self.open_instance(name)
+                dialog.reject()
+                run_async(lambda: self.app.conflict_plans(name), ready, lambda e: self.toast(str(e), "err"))
+            buttons.addWidget(btn(T("conflict_plans"), "", resolve_conflicts))
             buttons.addWidget(btn(T("missing_window"), "primary", manage))
             buttons.addWidget(btn(T("cancel"), "", dialog.reject))
             if all(i["kind"] == "conflicts" for i in issues):
