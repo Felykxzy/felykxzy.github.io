@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Torchlight — настоящее окно Windows на Qt (PySide6), как у Prism.
+"""Zexora — настоящее окно Windows на Qt (PySide6), как у Prism.
 Внутри тот же движок (zeksi_app.App), что и раньше: сборки, моды, игра, аккаунты."""
 import json
 import os
@@ -23,7 +23,7 @@ from zeksi_i18n import T, set_lang, detect_lang, LANGS  # noqa: E402
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize, QRectF, QPointF, QLocale  # noqa: E402
 from PySide6.QtGui import (QPainter, QColor, QLinearGradient, QRadialGradient, QBrush, QPixmap, QIcon, QPainterPath, QFont, QKeySequence,  # noqa: E402
                            QShortcut, QDesktopServices, QPolygonF)
-from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtCore import QUrl, QFileSystemWatcher  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,  # noqa: E402
                                QGridLayout, QScrollArea, QLineEdit, QComboBox, QSpinBox, QCheckBox, QPlainTextEdit, QTabWidget,
                                QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QListWidget, QListWidgetItem,
@@ -606,7 +606,7 @@ class ResultRow(QFrame):
                 self._set(icon_cache[url])
             else:
                 def load():
-                    req = urllib.request.Request(url, headers={"User-Agent": "Torchlight"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Zexora"})
                     return urllib.request.urlopen(req, timeout=8).read()
 
                 def ok(data):
@@ -723,7 +723,40 @@ class CatalogTab(QWidget):
     def add(self, it, b):
         try:
             if self.kind == "mod":
-                self.win.app.add_mod({"instance": self.name, "source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
+                name, source, pid = self.name, self.src.currentText(), it["id"]
+                b.setEnabled(False)
+                b.setText(T("searching"))
+                def failed(e):
+                    try:
+                        b.setEnabled(True)
+                        b.setText(T("add"))
+                    except RuntimeError:
+                        pass
+                    self.win.toast(str(e), "err")
+                def choose(versions):
+                    try:
+                        b.setEnabled(True)
+                        b.setText(T("add"))
+                    except RuntimeError:
+                        return
+                    if self.name != name or self.src.currentText() != source:
+                        return
+                    if not versions:
+                        self.win.toast(T("nothing_found"), "err")
+                        return
+                    labels = ["%s · %s [%s]" % (v["name"], v["type"], v["id"]) for v in versions]
+                    label, accepted = QInputDialog.getItem(self, it.get("title", ""), "Version", labels, 0, False)
+                    if not accepted:
+                        return
+                    try:
+                        self.win.app.add_mod({"instance": name, "source": source, "id": pid, "title": it.get("title", ""),
+                                              "version_id": versions[labels.index(label)]["id"]})
+                        b.setEnabled(False)
+                        b.setText(T("adding"))
+                    except Exception as e:
+                        failed(e)
+                run_async(lambda: self.win.app.mod_versions(name, source, pid), choose, failed)
+                return
             else:
                 self.win.app.pack_add(self.name, self.kind, it["id"], it.get("title", ""))
                 self.added.add(it.get("title", "").lower())
@@ -961,6 +994,8 @@ class InstancePage(QWidget):
         self.inc_b.hide()
         r2.addWidget(self.dep_b)
         r2.addWidget(self.inc_b)
+        r2.addWidget(btn(T("change_mod_version"), "", self.change_mod_version))
+        r2.addWidget(btn(T("undo_mod_update"), "", self.undo_mod_update))
         r2.addWidget(btn(T("remove_selected"), "danger", self.remove_sel))
         l1.addLayout(r2)
         self.tabs.addTab(t1, T("tab_mods"))
@@ -979,6 +1014,7 @@ class InstancePage(QWidget):
         l3.setContentsMargins(0, 4, 0, 0)
         r3 = QHBoxLayout()
         r3.addWidget(btn(T("backup_now"), "primary", self.backup))
+        r3.addWidget(btn(T("restore_worlds"), "", self.restore_worlds))
         r3.addWidget(btn(T("open_backups"), "", lambda: self.win.guard(lambda: self.win.app.open_folder(self.name, "backups"))))
         r3.addStretch(1)
         l3.addLayout(r3)
@@ -1017,6 +1053,16 @@ class InstancePage(QWidget):
         mrow.addStretch(1)
         form.addRow(T("memory"), mrow)
         form.addRow(T("jvm_args"), self.jvm)
+        self.instance_java = QLineEdit()
+        self.instance_java.setPlaceholderText(T("java_auto"))
+        java_row = QHBoxLayout()
+        java_row.addWidget(self.instance_java, 1)
+        def browse_java():
+            path, _ = QFileDialog.getOpenFileName(self, "Java", "", "Java (java java.exe javaw.exe);;All files (*)")
+            if path:
+                self.instance_java.setText(path)
+        java_row.addWidget(btn(T("open"), "", browse_java))
+        form.addRow("Java", java_row)
         l5.addLayout(form)
         l5.addWidget(lab(T("ver_group"), "h3"))
         vr = QHBoxLayout()
@@ -1028,6 +1074,10 @@ class InstancePage(QWidget):
             self.ver_ld.addItem(loader_name(k), k)
         vr.addWidget(self.ver_mc)
         vr.addWidget(self.ver_ld)
+        self.loader_pin = QLineEdit()
+        self.loader_pin.setPlaceholderText(T("loader_version_auto"))
+        self.loader_pin.setMaximumWidth(175)
+        vr.addWidget(self.loader_pin)
         vr.addWidget(btn(T("ver_change"), "", self.change_ver))
         vr.addStretch(1)
         l5.addLayout(vr)
@@ -1042,6 +1092,18 @@ class InstancePage(QWidget):
     # ---- данные
     def load(self, name, tab=0):
         self.name = name
+        if not hasattr(self, "mod_watcher"):
+            self.mod_watcher = QFileSystemWatcher(self)
+            self.mod_watch_timer = QTimer(self)
+            self.mod_watch_timer.setSingleShot(True)
+            self.mod_watch_timer.setInterval(400)
+            self.mod_watch_timer.timeout.connect(self.refresh)
+            self.mod_watcher.directoryChanged.connect(lambda _: self.mod_watch_timer.start())
+        for watched in self.mod_watcher.directories():
+            self.mod_watcher.removePath(watched)
+        directory = self.win.app.I.mods_dir(name)
+        if os.path.isdir(directory):
+            self.mod_watcher.addPath(directory)
         self.catalog.set_instance(name)
         self.shaders.set_instance(name)
         self.rpacks.set_instance(name)
@@ -1066,7 +1128,7 @@ class InstancePage(QWidget):
             return
         m = d["meta"]
         self.title.set_full(m["name"])
-        self.sub.setText("%s · Minecraft %s%s" % (loader_name(m["loader"]), m["mc"], (" · " + T("played", dur(d["played"]))) if d.get("played") else ""))
+        self.sub.setText("%s · Minecraft %s%s" % (loader_name(m["loader"]) + (" " + m["loader_version"] if m.get("loader_version") else ""), m["mc"], (" · " + T("played", dur(d["played"]))) if d.get("played") else ""))
         self.stop_b.setVisible(d["running"])
         cl = crash_lines(d.get("crash")) if d.get("crash") and not d["running"] else []
         self.crash_box.setVisible(bool(cl))
@@ -1106,6 +1168,7 @@ class InstancePage(QWidget):
             if first:
                 self.mem.setValue(int(m.get("mem", 4096)))
                 self.jvm.setText(m.get("jvm_args", ""))
+                self.instance_java.setText(m.get("java_path", ""))
                 self.fill_versions(m)
 
     def fill_versions(self, m):
@@ -1116,6 +1179,7 @@ class InstancePage(QWidget):
             self.ver_mc.setCurrentText(cur)
         put(self.win.app.versions or [])
         self.ver_ld.setCurrentIndex(max(0, self.ver_ld.findData(m["loader"])))
+        self.loader_pin.setText(m.get("loader_version") or "")
         if self.win.app.versions is None and not OFFLINE:
             run_async(self.win.app.release_versions, lambda vs: put(vs) if self.name == m["name"] else None, lambda e: None)
 
@@ -1129,7 +1193,7 @@ class InstancePage(QWidget):
             return
         if not self.win.ask(T("ver_ask", mc, loader_name(ld)), T("ver_change")):
             return
-        if self.win.guard(lambda: self.win.app.change_version(self.name, mc, ld)) is not None:
+        if self.win.guard(lambda: self.win.app.change_version(self.name, mc, ld, self.loader_pin.text())) is not None:
             self.win.toast(T("ver_done"), "")
 
     def fill_mods(self, mods):
@@ -1180,7 +1244,51 @@ class InstancePage(QWidget):
             self._fill = False
 
     def install_missing(self):
-        self.win.guard(lambda: self.win.app.install_missing(self.name))
+        from urllib.parse import urlencode
+        d = QDialog(self)
+        d.setWindowTitle(T("missing_window"))
+        d.resize(850, 500)
+        layout = QVBoxLayout(d)
+        layout.addWidget(lab(T("missing_window"), "h2"))
+        layout.addWidget(lab(T("missing_help"), "muted", True))
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels([T("missing_id"), T("missing_status"), "Modrinth", "CurseForge"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        layout.addWidget(table, 1)
+        known = set(self.win.app.missing_deps(self.name))
+        auto = btn(T("missing_auto"), "primary", lambda: self.win.guard(lambda: self.win.app.install_missing(self.name)))
+        def refresh():
+            missing = set(self.win.app.missing_deps(self.name))
+            known.update(missing)
+            table.setRowCount(len(known))
+            for i, dep in enumerate(sorted(known)):
+                table.setItem(i, 0, QTableWidgetItem(dep))
+                table.setItem(i, 1, QTableWidgetItem(T("missing_wait") if dep in missing else T("missing_done")))
+                mr = "https://modrinth.com/mods?" + urlencode({"q": dep})
+                cf = "https://www.curseforge.com/minecraft/search?" + urlencode({"class": "mc-mods", "search": dep})
+                for col, url in ((2, mr), (3, cf)):
+                    table.setCellWidget(i, col, btn(T("missing_search"), "small", lambda u=url: QDesktopServices.openUrl(QUrl(u))))
+            auto.setEnabled(bool(missing) and not self.win.app.busy and not self.win.app.running(self.name))
+        def import_files():
+            files, _ = QFileDialog.getOpenFileNames(d, T("missing_import"), os.path.expanduser("~/Downloads"), "Minecraft mods (*.jar)")
+            for path in files:
+                self.win.guard(lambda p=path: self.win.app.import_missing_jar(self.name, p))
+            refresh()
+            self.refresh()
+        row = QHBoxLayout()
+        row.addWidget(auto)
+        row.addWidget(btn(T("missing_import"), "", import_files))
+        row.addWidget(btn(T("missing_folder"), "", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.win.app.I.mods_dir(self.name)))))
+        layout.addLayout(row)
+        timer = QTimer(d)
+        timer.setInterval(1500)
+        timer.timeout.connect(refresh)
+        refresh()
+        timer.start()
+        d.exec()
+        timer.stop()
+        self.refresh()
 
     def off_incompat(self):
         self.win.guard(lambda: self.win.app.disable_incompatible(self.name))
@@ -1237,6 +1345,37 @@ class InstancePage(QWidget):
     def apply_upd(self):
         self.win.guard(lambda: self.win.app.apply_updates(self.name))
 
+    def change_mod_version(self):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        if len(rows) != 1:
+            self.win.toast(T("pick_mod"), "err")
+            return
+        mod = self.mods[rows[0]]
+        name = self.name
+        if not mod.get("pid") or mod.get("src") not in ("Modrinth", "CurseForge"):
+            self.win.toast(T("unknown_mod_source"), "err")
+            return
+        def choose(versions):
+            if self.name != name or not versions:
+                return
+            labels = ["%s · %s [%s]" % (v["name"], v["type"], v["id"]) for v in versions]
+            current = next((i for i,v in enumerate(versions) if str(v["id"]) == str(mod.get("version_id"))), 0)
+            selected, ok = QInputDialog.getItem(self, mod["title"], T("change_mod_version"), labels, current, False)
+            if ok:
+                self.win.guard(lambda: self.win.app.add_mod({"instance": name, "source": mod["src"], "id": mod["pid"],
+                    "title": mod["title"], "version_id": versions[labels.index(selected)]["id"], "replace_file": mod["file"]}))
+        run_async(lambda: self.win.app.mod_versions(name, mod["src"], str(mod["pid"])), choose,
+                  lambda e: self.win.toast(str(e), "err"))
+
+    def undo_mod_update(self):
+        points = self.win.guard(lambda: self.win.app.mod_restore_points(self.name))
+        if not points:
+            self.win.toast(T("no_restore_points"), "err")
+            return
+        point, ok = QInputDialog.getItem(self, T("undo_mod_update"), T("pick_restore_point"), points, 0, False)
+        if ok and self.win.ask(T("undo_mod_confirm"), T("undo_mod_update")):
+            self.win.guard(lambda: self.win.app.restore_mods(self.name, point))
+
     def remove_sel(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         if not rows:
@@ -1252,8 +1391,16 @@ class InstancePage(QWidget):
     def backup(self):
         self.win.guard(lambda: self.win.app.backup(self.name))
 
+    def restore_worlds(self):
+        item = self.backups.currentItem()
+        if not item or not item.text().lower().endswith(".zip"):
+            self.win.toast(T("pick_backup"), "err")
+            return
+        if self.win.ask(T("restore_confirm"), T("restore_worlds")):
+            self.win.guard(lambda: self.win.app.restore_worlds(self.name, item.text()))
+
     def save_settings(self):
-        if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text()})) is not None:
+        if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text(), "java_path": self.instance_java.text()})) is not None:
             self.win.toast(T("saved"), "ok")
 
 
@@ -1554,6 +1701,10 @@ class SettingsDialog(QDialog):
         self.hide_play.setChecked(bool(self.s.get("hide_on_play")))
         self.upd_check = QCheckBox(T("update_check"))
         self.upd_check.setChecked(bool(self.s.get("update_check", True)))
+        self.discord_presence = QCheckBox(T("discord_presence"))
+        self.discord_presence.setChecked(bool(self.s.get("discord_presence", False)))
+        self.animated_background = QCheckBox(T("animated_background"))
+        self.animated_background.setChecked(bool(self.s.get("animated_background", True)))
         self.show_console = QCheckBox(T("show_console"))
         self.show_console.setChecked(bool(self.s.get("show_console", True)))
         row = QHBoxLayout()
@@ -1567,6 +1718,8 @@ class SettingsDialog(QDialog):
         f.addRow("", self.hide_play)
         f.addRow("", self.show_console)
         f.addRow("", self.upd_check)
+        f.addRow("", self.discord_presence)
+        f.addRow("", self.animated_background)
         return w
 
     def p_java(self):
@@ -1592,6 +1745,11 @@ class SettingsDialog(QDialog):
         self.jvm.setPlaceholderText("-XX:+UseG1GC -Dfile.encoding=UTF-8")
         f.addRow("", self.java_auto)
         f.addRow(T("java_path"), row)
+        jrow = QHBoxLayout()
+        jrow.addWidget(btn(T("java_detect"), "", self.detect_java))
+        jrow.addWidget(btn(T("java_test"), "", self.test_java))
+        jrow.addWidget(btn(T("java_install"), "", self.install_java))
+        f.addRow("", jrow)
         f.addRow(T("memory_default"), self.mem)
         f.addRow(T("jvm_args"), self.jvm)
         f.addRow("", lab(T("java_hint"), "muted", True))
@@ -1606,6 +1764,39 @@ class SettingsDialog(QDialog):
         p, _ = QFileDialog.getOpenFileName(self, T("java_path"), "", "Java (java.exe javaw.exe java);;*")
         if p:
             self.java_path.setText(p)
+
+    def detect_java(self):
+        def ready(items):
+            valid = [j for j in items if j["major"] is not None]
+            if not valid:
+                self.win.toast(T("java_none"), "err")
+                return
+            labels = ["Java %d · %s" % (j["major"], j["path"]) for j in valid]
+            selected, ok = QInputDialog.getItem(self, T("java_detect"), T("java_path"), labels, 0, False)
+            if ok:
+                self.java_auto.setChecked(False)
+                self.java_path.setText(valid[labels.index(selected)]["path"])
+        run_async(self.win.app.L.java_inventory, ready, lambda e: self.win.toast(str(e), "err"))
+
+    def test_java(self):
+        path = self.java_path.text().strip()
+        if not path:
+            self.win.toast(T("java_none"), "err")
+            return
+        def ready(major):
+            self.win.toast(T("java_test_ok", major) if major else T("java_test_bad"), "ok" if major else "err")
+        run_async(lambda: C.java_major(path), ready, lambda e: self.win.toast(str(e), "err"))
+
+    def install_java(self):
+        def ready(items):
+            if not items:
+                self.win.toast(T("java_none"), "err")
+                return
+            labels = ["Java %s · %s" % (j["version"], j["component"]) for j in items]
+            selected, ok = QInputDialog.getItem(self, T("java_install"), T("java_path"), labels, 0, False)
+            if ok:
+                self.win.guard(lambda: self.win.app.java_install(items[labels.index(selected)]["component"]))
+        run_async(self.win.app.L.java_catalog, ready, lambda e: self.win.toast(str(e), "err"))
 
     def p_minecraft(self):
         w, f = self.form()
@@ -1711,7 +1902,19 @@ class SettingsDialog(QDialog):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(lab("Torchlight  " + C.LAUNCHER_VERSION, "h2"))
+        try:
+            import build_info
+            branch = getattr(build_info, "BUILD_BRANCH", "unknown")
+            build_date = getattr(build_info, "BUILD_DATE", "unknown")
+            build_id = str(build_info.BUILD_ID)
+        except ImportError:
+            branch, build_date, build_id = "local", "unknown", ""
+        version = C.LAUNCHER_VERSION
+        v.addWidget(lab("Zexora  " + version, "h2"))
+        details = "Branch: %s\nBuild: %s\nBuilt (UTC): %s" % (branch, build_id[:12] or "local", build_date)
+        info = lab(details, "muted", True)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(info)
         v.addWidget(lab(T("about_text"), "muted", True))
         v.addWidget(btn("github.com/Felykxzy/felykxzy.github.io", "flat",
                         lambda: QDesktopServices.openUrl(QUrl("https://github.com/Felykxzy/felykxzy.github.io"))), 0, Qt.AlignmentFlag.AlignLeft)
@@ -1719,7 +1922,7 @@ class SettingsDialog(QDialog):
 
     def apply(self):
         d = {"lang": self.lang.currentData(), "theme": self.theme.currentData(), "layout": self.layout_c.currentData(), "hide_on_play": self.hide_play.isChecked(),
-             "show_console": self.show_console.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
+             "show_console": self.show_console.isChecked(), "discord_presence": self.discord_presence.isChecked(), "animated_background": self.animated_background.isChecked(), "update_check": self.upd_check.isChecked(), "java_path": "" if self.java_auto.isChecked() else self.java_path.text().strip(),
              "mem": self.mem.value(), "jvm_args": self.jvm.text().strip(), "win_w": self.ww.value(), "win_h": self.wh.value(),
              "fullscreen": self.full.isChecked(), "workers": self.workers.value(), "ai_model": self.ai_model.text().strip(),
              "ms_client_id": self.ms_id.text().strip()}
@@ -1968,9 +2171,21 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 
 class Scene(QWidget):
     """Фон «Витрины»: обложка выбранной сборки на всё окно и тёмная подложка под текстом."""
-    def __init__(self):
+    def __init__(self, win):
         super().__init__()
-        self.name = "Torchlight"
+        self.win = win
+        self.name = "Zexora"
+        self.phase = 0
+        self.animation = QTimer(self)
+        self.animation.setInterval(80)
+        self.animation.timeout.connect(self.animate)
+        if not OFFLINE:
+            self.animation.start()
+
+    def animate(self):
+        if self.isVisible() and not self.win.isMinimized() and self.win.app.cfg.get("animated_background", True):
+            self.phase += 1
+            self.update()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -1987,6 +2202,14 @@ class Scene(QWidget):
         g2.setColorAt(.55, QColor(14, 9, 32, 70))
         g2.setColorAt(1, QColor(14, 9, 32, 0))
         p.fillRect(self.rect(), QBrush(g2))
+        if self.win.app.cfg.get("animated_background", True):
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(24):
+                x = (i * 137 + self.phase * (1 + i % 3)) % max(1, self.width())
+                y = (i * 83 - self.phase * (1 + i % 2)) % max(1, self.height())
+                size = 2 + i % 5
+                p.setBrush(QColor(158, 139, 255, 24 + 6 * (i % 5)))
+                p.drawRect(int(x), int(y), size, size)
         p.end()
 
 
@@ -2052,7 +2275,7 @@ class ShowcasePage(QWidget):
         self.win, self.insts, self.sel = win, [], ""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.scene = Scene()
+        self.scene = Scene(win)
         self.scene.setStyleSheet(SHOW_QSS)
         outer.addWidget(self.scene)
         sl = QVBoxLayout(self.scene)
@@ -2118,7 +2341,7 @@ class ShowcasePage(QWidget):
 
     def render(self):
         m = self.current()
-        self.scene.name = m["name"] if m else "Torchlight"
+        self.scene.name = m["name"] if m else "Zexora"
         self.scene.update()
         if m:
             latest = max(self.insts, key=lambda x: x.get("last", 0))
@@ -2270,7 +2493,7 @@ class MainWindow(QMainWindow):
         self.st = {"instances": [], "accounts": [], "settings": {}}
         self.seq, self.rev, self.running, self.cur = 0, -1, set(), ""
         self.hidden_for_game = False
-        self.setWindowTitle("Torchlight")
+        self.setWindowTitle("Zexora")
         self.setAcceptDrops(True)
         self.setWindowIcon(app_icon())
         self.resize(1240, 800)
@@ -2286,6 +2509,11 @@ class MainWindow(QMainWindow):
         self.timer.setInterval(600)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
+        if not OFFLINE:
+            import mc_discord
+            self.discord = mc_discord.Presence(app)
+            self.discord.start()
+            QApplication.instance().aboutToQuit.connect(self.discord.stop)
         self.poll()
 
     # ---- постройка окна (повторяется при смене языка/темы)
@@ -2309,7 +2537,7 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(cube_pixmap(34))
         logo.addWidget(ic)
-        nm = lab("Torchlight", "h2")
+        nm = lab("Zexora", "h2")
         logo.addWidget(nm)
         logo.addStretch(1)
         sv.addLayout(logo)
@@ -2371,6 +2599,8 @@ class MainWindow(QMainWindow):
         self.bar.setTextVisible(False)
         self.bar.hide()
         bl.addWidget(self.bar)
+        self.tasks_b = btn(T("tasks_n", 0), "flat", self.open_tasks)
+        bl.addWidget(self.tasks_b)
         self.con_b = btn(T("console"), "flat", self.toggle_console)
         bl.addWidget(self.con_b)
         outer.addWidget(bottom)
@@ -2397,7 +2627,7 @@ class MainWindow(QMainWindow):
         ic = QLabel()
         ic.setPixmap(cube_pixmap(30))
         h.addWidget(ic)
-        h.addWidget(lab("Torchlight", "h2"))
+        h.addWidget(lab("Zexora", "h2"))
         h.addSpacing(18)
         self.nav2 = {}
         for key, text, fn in (("library", T("library"), self.go_library), ("catalog", T("tab_catalog"), self.go_catalog), ("packs", T("nav_packs"), self.go_packs),
@@ -2506,6 +2736,9 @@ class MainWindow(QMainWindow):
             self.status.set_full(l["text"])
             if l["kind"] in ("ok", "err"):
                 self.toast(l["text"], l["kind"])
+        tasks = e.get("tasks", [])
+        active = sum(t["status"] in ("queued", "running") for t in tasks)
+        self.tasks_b.setText(T("tasks_n", active))
         pr = e["prog"]
         if e["busy"]:
             self.bar.show()
@@ -2572,6 +2805,33 @@ class MainWindow(QMainWindow):
             self.toast(T("need_account"), "err")
             self.open_settings(4)
             return
+        issues = self.guard(lambda: self.app.preflight(name))
+        if issues is None:
+            return
+        if issues:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Minecraft — " + T("missing_window"))
+            dialog.resize(850, 480)
+            layout = QVBoxLayout(dialog)
+            table = QTableWidget(len(issues), 4)
+            table.setHorizontalHeaderLabels(["Mod", "Dependency / conflict", "Required / rule", "Installed"])
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            for row, issue in enumerate(issues):
+                for col, value in enumerate((issue["mod"], issue["kind"] + ": " + issue["target"], issue["required"], issue.get("actual", "—"))):
+                    table.setItem(row, col, QTableWidgetItem(value))
+            layout.addWidget(table)
+            buttons = QHBoxLayout()
+            def manage():
+                dialog.reject()
+                self.open_instance(name)
+            buttons.addWidget(btn(T("missing_window"), "primary", manage))
+            buttons.addWidget(btn(T("cancel"), "", dialog.reject))
+            if all(i["kind"] == "conflicts" for i in issues):
+                buttons.addWidget(btn("Launch anyway", "", dialog.accept))
+            layout.addLayout(buttons)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
         if self.guard(lambda: self.app.play(name, join)) is not None:
             self.toast(T("preparing", name), "")
 
@@ -2604,11 +2864,14 @@ class MainWindow(QMainWindow):
         run_async(UPD.check, ok)
 
     def do_update(self):
+        if self.app.busy or self.running:
+            self.toast("Заверши задачи и закрой Minecraft перед обновлением.", "err")
+            return
         info = self.upd_info
         if not info:
             return
         if not info.get("auto"):
-            QDesktopServices.openUrl(QUrl(UPD.PAGE))
+            QDesktopServices.openUrl(QUrl(info.get("page") or UPD.PAGE))
             return
         if not self.ask(T("update_ask"), T("update_install")):
             return
@@ -2621,7 +2884,16 @@ class MainWindow(QMainWindow):
             return path
 
         def ok(path):
-            UPD.run_installer(path)
+            if self.app.busy or self.running:
+                self.upd_b.setEnabled(True)
+                self.upd_b2.setEnabled(True)
+                self.toast("Обновление скачано, но есть активные задачи. Повтори после завершения.", "err")
+                return
+            try:
+                UPD.run_installer(path)
+            except Exception as e:
+                err(e)
+                return
             hard_exit(0)
 
         def err(e):
@@ -2629,6 +2901,56 @@ class MainWindow(QMainWindow):
             self.upd_b2.setEnabled(True)
             self.toast(str(e), "err")
         run_async(work, ok, err)
+
+    def open_tasks(self):
+        d = QDialog(self)
+        d.setWindowTitle("Zexora — Tasks")
+        d.resize(760, 450)
+        v = QVBoxLayout(d)
+        table = QTableWidget(0, 4)
+        table.setHorizontalHeaderLabels(["Task", "Status", "Progress", "Cancel"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        v.addWidget(table)
+        def refresh():
+            tasks = self.app.events(0).get("tasks", [])
+            table.setRowCount(len(tasks))
+            for row, t in enumerate(tasks):
+                table.setItem(row, 0, QTableWidgetItem(t["label"]))
+                status = QTableWidgetItem(t["status"])
+                status.setToolTip(t.get("error", ""))
+                table.setItem(row, 1, status)
+                p = t["progress"]
+                bar = QProgressBar()
+                if t["status"] == "done":
+                    bar.setRange(0, 100)
+                    bar.setValue(100)
+                elif p["total"]:
+                    bar.setRange(0, p["total"])
+                    bar.setValue(p["done"])
+                elif t["status"] == "running":
+                    bar.setRange(0, 0)
+                else:
+                    bar.setRange(0, 100)
+                    bar.setValue(0)
+                table.setCellWidget(row, 2, bar)
+                cancel = btn(T("cancel"), "", lambda tid=t["id"]: self.guard(lambda: self.app.cancel_queued(tid)))
+                cancel.setEnabled(t["status"] == "queued" or (t["status"] == "running" and t.get("cancellable")))
+                table.setCellWidget(row, 3, cancel)
+        timer = QTimer(d)
+        timer.setInterval(700)
+        timer.timeout.connect(refresh)
+        refresh()
+        timer.start()
+        d.exec()
+        timer.stop()
+
+    def closeEvent(self, e):
+        if self.app.busy:
+            self.toast("Есть незавершённые задачи. Дождись завершения или отмени задачи в очереди.", "err")
+            e.ignore()
+            return
+        super().closeEvent(e)
 
     def toggle_console(self):
         self.console.setVisible(not self.console.isVisible())
@@ -2683,7 +3005,7 @@ def make_app(root=None):
 def start_qt(argv):
     global BUS
     qa = QApplication.instance() or QApplication(argv)
-    qa.setApplicationName("Torchlight")
+    qa.setApplicationName("Zexora")
     qa.setWindowIcon(app_icon())
     BUS = Bus()
     return qa

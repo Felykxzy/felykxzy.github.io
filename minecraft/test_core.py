@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as td:
     calls["n"] = 0; L.install("1.21.1")
     assert calls["n"] <= 4, calls["n"]      # только описания (манифест, версия, Java-список, Java-манифест)
     # Fabric: версия загрузчика, слияние, главный класс, свежие библиотеки
-    fi = L.install("1.21.1", "fabric")
+    fi = L.install("1.21.1", "fabric", loader_version="0.16.10")
     assert fi["id"] == "fabric-loader-0.16.10-1.21.1"
     cmd = L.command(fi, acc, os.path.join(td, "g"))
     assert "net.fabricmc.loader.impl.launch.knot.KnotClient" in cmd and cmd.count("lib1-9.jar") == 0 or True
@@ -197,11 +197,11 @@ print("ядро лаунчера: всё проверено")
 
 # ---- логика окна лаунчера (zeksi_launcher) ----
 import zeksi_launcher as ZL, zeksi_modpack as P
-MODB = zipb({"fabric.mod.json": "{}"})
+MODB = zipb({"fabric.mod.json": json.dumps({"schemaVersion":1,"id":"sodium","version":"1"})})
 class FakeNet(P.Net):
     def json(self, url, headers=None):
         p = url
-        F = lambda n, b=MODB: [{"primary": True, "filename": n + ".jar", "url": "http://m/" + n, "hashes": {"sha1": sha(b)}, "size": len(b)}]
+        F = lambda n, b=MODB: [{"primary": True, "filename": n + ".jar", "url": "https://m/" + n, "hashes": {"sha1": sha(b)}, "size": len(b)}]
         if "/search" in p:
             return {"hits": [{"project_id": "P1", "title": "Sodium", "downloads": 5, "description": "d"}], "total_hits": 1}
         if "/project/P1/version" in p: return [{"version_type": "release", "files": F("sodium"), "dependencies": []}]
@@ -243,3 +243,15 @@ with tempfile.TemporaryDirectory() as td:
         def refresh(self, r): assert r == "R"; return {"type": "microsoft", "name": "Old", "uuid": "u", "token": "NEW", "refresh": "R2", "expires": 9999999999}
     assert ZL.refresh_account(A, Au())["token"] == "NEW"
 print("лаунчер: игры, моды и вход проверены")
+
+# Invalid version metadata must not create paths outside the instance or versions folder.
+with tempfile.TemporaryDirectory() as td:
+    I = C.Instances(os.path.join(td, "instances"))
+    for version in ("../bad", "C:/bad", "..", "bad\\escape", ""):
+        try:
+            I.create("bad", version)
+            assert False, version
+        except C.LauncherError:
+            pass
+    assert not I.list()
+print("Version path validation verified")

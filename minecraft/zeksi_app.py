@@ -31,13 +31,24 @@ class App:
     def __init__(self, root=None, net_factory=None, launcher_fetch=None, popen=None):
         self.root = root or C.default_root()
         os.makedirs(self.root, exist_ok=True)
-        self.cfg = P.load_cfg()
+        self.cfg_path = os.path.join(self.root, "settings.json")
+        if not root and not C.is_prerelease() and not os.path.isfile(self.cfg_path):
+            self.cfg = P.load_cfg()
+            if self.cfg:
+                P.save_cfg(self.cfg, self.cfg_path)
+        else:
+            self.cfg = P.load_cfg(self.cfg_path)
         self.lock = threading.RLock()
         self.seq = 0
         self.rev = 0
         self.lines = []
         self.prog = {"done": 0, "total": 0, "label": ""}
         self.busy = ""
+        self._job_seq = 0
+        self._pending = []
+        self._active = {}
+        self._history = []
+        self._job_local = threading.local()
         self.games = {}          # имя сборки -> процесс
         self.crash = {}          # имя сборки -> разбор последнего вылета
         self.stopped = set()
@@ -65,6 +76,9 @@ class App:
     def progress(self, done, total, label):
         with self.lock:
             self.prog = {"done": done, "total": total, "label": label}
+            item = self._active.get(getattr(self._job_local, "id", None))
+            if item:
+                item["progress"] = dict(self.prog)
 
     def touch(self):
         with self.lock:
@@ -73,33 +87,125 @@ class App:
     def events(self, since):
         with self.lock:
             return {"lines": [l for l in self.lines if l["id"] > since], "seq": self.seq, "rev": self.rev, "prog": self.prog,
-                    "busy": self.busy, "running": [n for n, p in self.games.items() if p.poll() is None]}
+                    "busy": self.busy, "running": [n for n, p in list(self.games.items()) if p.poll() is None],
+                    "tasks": [self._task_view(t) for t in list(self._active.values()) + self._pending + self._history]}
 
     # ---- задачи
-    def job(self, label, fn, ok_text=None):
-        with self.lock:
-            if self.busy:
-                raise C.LauncherError("Подожди, сейчас идёт другая задача: %s" % self.busy)
-            self.busy = label
-            self.prog = {"done": 0, "total": 0, "label": label}
+    @staticmethod
+    def _task_view(t):
+        return {k: t[k] for k in ("id", "label", "status", "progress", "error", "cancellable")}
 
-        def run():
-            try:
-                r = fn()
-                msg = (ok_text(r) if callable(ok_text) else ok_text) if ok_text else None
+    def job(self, label, fn, ok_text=None, independent=False, cancellable=False):
+        """Independent staging imports can overlap; shared-engine jobs are exclusive."""
+        with self.lock:
+            self._job_seq += 1
+            task = {"id": self._job_seq, "label": label, "fn": fn, "ok": ok_text,
+                    "independent": independent, "status": "queued",
+                    "cancellable": cancellable and not independent, "cancel_event": threading.Event(),
+                    "progress": {"done": 0, "total": 0, "label": label}, "error": ""}
+            self._pending.append(task)
+            self._dispatch_jobs()
+            return {"ok": True, "task_id": task["id"]}
+
+    def _dispatch_jobs(self):
+        # Called under self.lock. Respect FIFO, including an exclusive job at the front.
+        while self._pending:
+            task = self._pending[0]
+            if self._active and (not task["independent"] or
+                                 any(not t["independent"] for t in self._active.values()) or
+                                 len(self._active) >= 3):
+                break
+            self._pending.pop(0)
+            task["status"] = "running"
+            self._active[task["id"]] = task
+            threading.Thread(target=self._run_job, args=(task,), daemon=True).start()
+        if self._active:
+            first = next(iter(self._active.values()))
+            self.busy = first["label"]
+            self.prog = dict(first["progress"])
+        elif self._pending:
+            self.busy = self._pending[0]["label"]
+        else:
+            self.busy = ""
+            self.prog = {"done": 0, "total": 0, "label": ""}
+
+    def _run_job(self, task):
+        self._job_local.id = task["id"]
+        if task["cancellable"]:
+            self.L.cancel_event = task["cancel_event"]
+        try:
+            result = task["fn"]()
+            if task["ok"]:
+                msg = task["ok"](result) if callable(task["ok"]) else task["ok"]
                 if msg:
                     self.log(msg, "ok")
-            except C.LauncherError as e:
-                self.log(str(e), "err")
-            except Exception as e:  # noqa
-                self.log("Что-то пошло не так: %s" % e, "err")
-            finally:
+            task["status"] = "done"
+        except C.DownloadCancelled as e:
+            task["status"], task["error"] = "cancelled", str(e)
+            self.log(str(e))
+        except Exception as e:
+            task["status"], task["error"] = "failed", str(e)
+            self.log(str(e), "err")
+        finally:
+            if task["cancellable"]:
+                self.L.cancel_event = None
+            with self.lock:
+                self._active.pop(task["id"], None)
+                self._history.insert(0, self._task_view(task))
+                del self._history[25:]
+                self.rev += 1
+                self._dispatch_jobs()
+
+    def cancel_queued(self, task_id):
+        with self.lock:
+            for task in self._pending:
+                if task["id"] == task_id:
+                    self._pending.remove(task)
+                    task["status"] = "cancelled"
+                    self._history.insert(0, self._task_view(task))
+                    del self._history[25:]
+                    self._dispatch_jobs()
+                    return {"ok": True}
+            active = self._active.get(task_id)
+            if active and active["cancellable"]:
+                active["cancel_event"].set()
+                active["status"] = "cancelling"
+                return {"ok": True}
+        raise C.LauncherError("Задача уже запущена или завершена.")
+
+    def _ensure_mutable(self, name):
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+        with self.lock:
+            own = getattr(self._job_local, "id", None)
+            if any(not t["independent"] and t["id"] != own for t in self._active.values()):
+                raise C.LauncherError("Другая задача меняет файлы. Дождись её завершения.")
+
+    def _staged_import(self, path, net):
+        """Install away from the visible instance directory; publish complete packs only."""
+        import tempfile
+        os.makedirs(self.I.dir, exist_ok=True)
+        task_id = getattr(self._job_local, "id", None)
+        def progress_log(msg):
+            self.log(msg)
+            m = __import__("re").search(r"Скачано файлов: (\d+) из (\d+)", str(msg))
+            if m:
                 with self.lock:
-                    self.busy = ""
-                    self.prog = {"done": 0, "total": 0, "label": ""}
-                self.touch()
-        threading.Thread(target=run, daemon=True).start()
-        return {"ok": True}
+                    task = self._active.get(task_id)
+                    if task:
+                        task["progress"] = {"done": int(m.group(1)), "total": int(m.group(2)), "label": "Файлы сборки"}
+                        if task_id == next(iter(self._active), None):
+                            self.prog = dict(task["progress"])
+        with tempfile.TemporaryDirectory(prefix=".zexora-stage-", dir=self.I.dir) as temp:
+            staged = C.Instances(temp)
+            name = K.import_pack(path, staged, net, progress_log)
+            with self.lock:
+                base, dest, n = name, name, 2
+                while os.path.exists(self.I.path(dest)):
+                    dest = "%s (%d)" % (base, n)
+                    n += 1
+                os.rename(staged.path(name), self.I.path(dest))
+            return dest
 
     # ---- состояние
     def meta(self, name):
@@ -120,7 +226,7 @@ class App:
                 "ai_model": c.get("ai_model", "openai/gpt-4o-mini"), "ms_client_id": c.get("ms_client_id", ""),
                 "lang": c.get("lang", ""), "theme": c.get("theme", "dark"), "layout": c.get("layout", "showcase"), "java_path": c.get("java_path", ""), "jvm_args": c.get("jvm_args", ""),
                 "win_w": c.get("win_w", 854), "win_h": c.get("win_h", 480), "fullscreen": bool(c.get("fullscreen")),
-                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True))},
+                "workers": c.get("workers", 12), "hide_on_play": bool(c.get("hide_on_play")), "show_console": bool(c.get("show_console", True)), "update_check": bool(c.get("update_check", True)), "discord_presence": bool(c.get("discord_presence", False)), "animated_background": bool(c.get("animated_background", True))},
                 "root": self.root, "sizes": [{"label": a, "value": b} for a, b in P.SIZES],
                 "genres": [{"label": a, "key": b} for a, b in P.GENRE_LABELS if b]}
 
@@ -149,10 +255,17 @@ class App:
             base = fn[:-9] if off else fn
             mm = meta.get(base, {})
             g = graph.get(fn, {})
-            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "size": os.path.getsize(os.path.join(md, fn)),
+            try:
+                size = os.path.getsize(os.path.join(md, fn))
+            except FileNotFoundError:
+                # File watcher may observe an in-progress rename/replacement.
+                continue
+            mods.append({"file": fn, "title": mm.get("title") or base[:-4], "src": mm.get("src", ""), "pid": mm.get("pid", ""), "version_id": mm.get("version_id"), "size": size,
                          "enabled": not off, "missing": g.get("missing", []), "needed_by": sorted(set(g.get("needed_by", [])))})
         bdir = os.path.join(self.I.path(name), "backups")
-        backups = sorted(os.listdir(bdir), reverse=True) if os.path.isdir(bdir) else []
+        # Legacy mod-backup directories may still exist here; never show them as worlds.
+        backups = sorted((f for f in os.listdir(bdir) if f.lower().endswith(".zip")
+                          and os.path.isfile(os.path.join(bdir, f))), reverse=True) if os.path.isdir(bdir) else []
         return {"meta": m, "mods": mods, "backups": backups, "updates": self.updates.get(name), "incompat": self.incompat.get(name, []),
                 "log": self.gamelog.get(name, [])[-300:], "running": self.running(name),
                 "played": int(m.get("played", 0)), "crash": self.crash.get(name), "servers": self._safe_servers(name),
@@ -175,10 +288,27 @@ class App:
             n, rep = ZL.new_instance(self.I, self.net_factory(), name, mcv, loader, a.get("wish", ""), size, bool(a.get("base", True)),
                                      self.log, key, self.cfg.get("ai_model", ""))
             self.cfg.update(mc=mcv, loader=loader)
-            P.save_cfg(self.cfg)
+            P.save_cfg(self.cfg, self.cfg_path)
             self.I.update(n, mem=X.suggest_mem(len(self.I.mods(n))))
+            issues = self.preflight(n)
+            if any(i["kind"] == "missing" for i in issues):
+                # Сборка от ИИ часто «недокачана»: доставляем недостающие библиотеки сами.
+                try:
+                    self.install_missing(n, inline=True)
+                except Exception as e:
+                    self.log("Не получилось доустановить недостающее: %s" % e, "err")
+                issues = self.preflight(n)
+            hard = [i for i in issues if i["kind"] != "conflicts"]
+            if hard:
+                raise C.LauncherError("Сборка «%s» сохранена, но обнаружено проблем: %d. Исправь их перед запуском." % (n, len(hard)))
             return n
-        return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» готова. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Создаю сборку", fn, lambda n: "Сборка «%s» создана. Проверка в реальной игре ещё не выполнена." % n if n else None)
+
+    def preflight(self, name):
+        m = self.meta(name)
+        if m["loader"] != "fabric":
+            return []
+        return X.fabric_preflight(self.I.mods_dir(name), self.I.mods(name), minecraft=m["mc"], loader_version=m.get("loader_version"))
 
     def play(self, name, join=None):
         if self.running(name):
@@ -192,6 +322,9 @@ class App:
             del g[:-600]
 
         def fn():
+            if self.running(name):
+                raise C.LauncherError("Эта сборка уже запущена.")
+            self.meta(name)
             auth = C.MicrosoftAuth(self.cfg.get("ms_client_id", ""))
             self.L.workers = int(self.cfg.get("workers", 12) or 12)
             opts = dict(self.cfg)
@@ -199,12 +332,13 @@ class App:
                 opts["join"] = join
             t0 = time.time()
             proc = ZL.play(self.L, self.I, self.A, auth, name, on_line, self.popen, opts=opts)
-            self.games[name] = proc
+            with self.lock:
+                self.games[name] = proc
             self.crash.pop(name, None)
             self.I.update(name, last_played=int(t0))
             threading.Thread(target=self._watch, args=(name, proc, t0), daemon=True).start()
             return name
-        return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n)
+        return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n, cancellable=True)
 
     def _watch(self, name, proc, t0):
         """Ждём конец игры: считаем время и разбираем вылет."""
@@ -263,27 +397,45 @@ class App:
         its, total = b.catalog_page(text, q.get("genre") or None, 30, off, None if text else "downloads")
         return {"items": its, "total": total}
 
+    def mod_versions(self, name, source, pid):
+        m = self.meta(name)
+        if not pid or not all(c.isalnum() or c in "-_" for c in pid):
+            raise C.LauncherError("Некорректный ID мода.")
+        net = self.net_factory()
+        if source == "CurseForge":
+            rows = net.cf("/mods/%s/files" % pid, gameVersion=m["mc"], modLoaderType=P.CF_LOADER[m["loader"]], pageSize=50).get("data", [])
+            return [{"id": str(v["id"]), "name": v.get("displayName") or v.get("fileName", "?"),
+                     "type": {1:"release", 2:"beta", 3:"alpha"}.get(v.get("releaseType"), "?")}
+                    for v in rows if v.get("downloadUrl")]
+        b = P.Builder(net, m["mc"], m["loader"], lambda _: None, base_opt=False)
+        q = urllib.parse.urlencode({"loaders": json.dumps(b.cats()), "game_versions": json.dumps([m["mc"]])})
+        rows = net.json(P.MR + "/project/" + pid + "/version?" + q)
+        return [{"id": v["id"], "name": v.get("version_number") or v.get("name", "?"), "type": v.get("version_type", "?")}
+                for v in rows if m["mc"] in v.get("game_versions", []) and set(b.cats()).intersection(v.get("loaders", []))
+                and any(f.get("filename", "").lower().endswith(".jar") for f in v.get("files", []))]
+
     def add_mod(self, a):
         name, src, mid = a.get("instance", ""), a.get("source", "Modrinth"), str(a.get("id", ""))
         item = self.cf_cache.get(mid) if src == "CurseForge" else {"id": mid, "title": a.get("title", mid)}
-        if item is None:
-            raise C.LauncherError("Обнови поиск и попробуй снова.")
-
         def fn():
-            return ZL.add_one_mod(self.I, self.net_factory(), name, src, item, self.log)
+            self._ensure_mutable(name)
+            selected = item
+            if selected is None and src == "CurseForge" and mid.isdigit():
+                selected = self.net_factory().cf("/mods/" + mid).get("data")
+            if selected is None:
+                raise C.LauncherError("Обнови поиск и попробуй снова.")
+            return ZL.add_one_mod(self.I, self.net_factory(), name, src, selected, self.log,
+                                  version_id=a.get("version_id"), replace_file=a.get("replace_file"))
         self.meta(name)
         return self.job("Добавляю мод", fn, lambda t: "Добавлено: %s" % ", ".join(t))
 
     def remove_mod(self, name, fn):
+        self._ensure_mutable(name)
         self.I.remove_mod(name, fn)
-        p = os.path.join(self.I.path(name), "mods-meta.json")
+        key = fn[:-9] if fn.lower().endswith(".disabled") else fn
         try:
-            with open(p, encoding="utf-8") as f:
-                d = json.load(f)
-            d.pop(fn[:-9] if fn.lower().endswith('.disabled') else fn, None)
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(d, f, ensure_ascii=False, indent=1)
-        except Exception:
+            self.I.edit_meta(name, lambda d: d.pop(key, None))
+        except OSError:
             pass
         self.touch()
 
@@ -336,18 +488,35 @@ class App:
                 b.add_mr(u["pid"], u["title"], "обновление")
                 if not b.mods:
                     continue
-                b.install_to(self.I.game_dir(name))
-                if not b.bad:
-                    ZL.record_meta(self.I, name, b.mods)
-                    if u["file"] not in [x["filename"] for x in b.mods]:
-                        self.remove_mod(name, u["file"])
+                try:
+                    self._ensure_mutable(name)
+                    ZL.install_mod_transaction(self.I, name, b, m, "Modrinth", str(u["pid"]), u["file"])
                     done += 1
-            self.updates[name] = []
+                except C.LauncherError as e:
+                    self.log(str(e), "err")
+            # Recheck after partial success instead of silently discarding failed updates.
+            self.updates[name] = [u for u in todo if os.path.isfile(os.path.join(self.I.mods_dir(name), u["file"]))]
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
 
+    def mod_restore_points(self, name):
+        self.meta(name)
+        return ZL.mod_restore_points(self.I, name)
+
+    def restore_mods(self, name, point):
+        self.meta(name)
+        self._ensure_mutable(name)
+        def fn():
+            self._ensure_mutable(name)
+            path = ZL.restore_mod_transaction(self.I, name, point)
+            self.updates.pop(name, None)
+            self.incompat.pop(name, None)
+            return path
+        return self.job("Откатываю обновление модов", fn, lambda p: "Моды восстановлены. Новые файлы сохранены: " + p)
+
     # ---- выключатель модов, зависимости, смена версии
     def toggle_mod(self, name, fn, enabled):
+        self._ensure_mutable(name)
         self.meta(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
@@ -378,33 +547,180 @@ class App:
                     out.append(d)
         return out
 
-    def install_missing(self, name):
+    def import_missing_jar(self, name, path):
+        """Import a user-selected JAR only if it supplies a missing loader ID."""
+        self.meta(name)
+        if self.busy or self.running(name):
+            raise C.LauncherError("Сначала дождись окончания операции и закрой игру.")
+        if not path.lower().endswith(".jar") or not os.path.isfile(path):
+            raise C.LauncherError("Выбери файл .jar.")
+        info = X.read_mod(path)
+        missing = set(self.missing_deps(name))
+        supplied = set([info["id"]] + info["provides"]) if info else set()
+        if not supplied.intersection(missing):
+            raise C.LauncherError("Этот файл не содержит ни одной недостающей зависимости.")
+        existing = set()
+        for fn in self.I.mods(name):
+            old = X.read_mod(os.path.join(self.I.mods_dir(name), fn))
+            if old:
+                existing.update([old["id"]] + old["provides"])
+        if info["id"] in existing:
+            raise C.LauncherError("Мод с таким ID уже установлен.")
+        dest = os.path.join(self.I.mods_dir(name), os.path.basename(path))
+        if os.path.exists(dest):
+            raise C.LauncherError("Файл с таким именем уже существует.")
+        created = False
+        try:
+            with zipfile.ZipFile(path) as jar:
+                if jar.testzip() is not None:
+                    raise C.LauncherError("JAR повреждён.")
+            with open(path, "rb") as src, open(dest, "xb") as out:
+                created = True
+                shutil.copyfileobj(src, out)
+        except Exception:
+            if created and os.path.isfile(dest):
+                os.remove(dest)
+            raise
+        self.touch()
+        return {"ok": True, "resolved": sorted(supplied.intersection(missing))}
+
+    def install_missing(self, name, inline=False):
         m = self.meta(name)
         todo = self.missing_deps(name)
         if not todo:
+            if inline:
+                return 0
             raise C.LauncherError("Всё нужное уже стоит.")
 
+        if self.running(name):
+            raise C.LauncherError("Сначала закрой игру.")
+
         def fn():
-            found, lost = 0, []
-            for dep in todo:
-                b = P.Builder(self.net_factory(), m["mc"], m["loader"], self.log, base_opt=False)
-                try:
-                    ok = b.add_mr(dep, dep, "нужен другому моду")
-                except Exception:
-                    ok = False
-                if not ok or not b.mods:
-                    lost.append(dep)
+            self._ensure_mutable(name)
+            m = self.meta(name)
+            found = 0
+            aliases = {"mixinextras": ["MixinExtras"], "xaerolib": ["XaeroLib", "Xaero's Library"],
+                       "lambdynlights_api": ["LambDynamicLights"], "yumi_mc_core": ["Yumi Minecraft Libraries"],
+                       "c2me-base": ["C2ME"], "graphlib": ["Graph Lib", "GraphLib"],
+                       "commonnetworking": ["Common Network", "Common Networking"],
+                       "multiloaderdataextensions": ["Multiloader Data Extensions"],
+                       "spruceui": ["SpruceUI"], "iteminteractions": ["Item Interactions"]}
+            import io
+            import hashlib
+            net = self.net_factory()
+            why = "нужен другому моду"
+            aliases.update({"tapestry": ["Tapestry"], "nativelibrary": ["Native Library", "NativeLibrary"],
+                            "lambdynlights_api": ["LambDynamicLights", "LambDynamicLights API"],
+                            "c2me-base": ["C2ME", "Concurrent Chunk Management Engine"],
+                            "yumi_mc_core": ["Yumi Minecraft Libraries", "Yumi"]})
+            # The parent version's Modrinth metadata is more reliable than guessing
+            # project slugs from loader IDs, particularly for bundled libraries.
+            parent_cache = {}
+
+            def parent_candidates(dep):
+                graph = X.mod_graph(self.I.mods_dir(name), self.I.mods(name))
+                for fn_, info in graph.items():
+                    if dep not in info["missing"]:
+                        continue
+                    if fn_ not in parent_cache:
+                        try:
+                            h = hashlib.sha1()
+                            with open(os.path.join(self.I.mods_dir(name), fn_), "rb") as stream:
+                                for chunk in iter(lambda: stream.read(262144), b""):
+                                    h.update(chunk)
+                            parent_cache[fn_] = net.json(P.MR + "/version_file/" + h.hexdigest() + "?algorithm=sha1")
+                        except Exception:
+                            parent_cache[fn_] = {}
+                    parent = parent_cache[fn_]
+                    if not isinstance(parent, dict):
+                        continue
+                    for d in parent.get("dependencies") or []:
+                        if d.get("dependency_type") != "required":
+                            continue
+                        pid, vid = d.get("project_id"), d.get("version_id")
+                        if not pid and not vid:
+                            continue
+                        b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                        try:
+                            if not pid:
+                                pid = net.json(P.MR + "/version/" + urllib.parse.quote(vid, safe="")).get("project_id")
+                            project = net.json(P.MR + "/project/" + urllib.parse.quote(pid, safe=""))
+                            if b.add_mr(pid, project.get("title", pid), why, version_id=vid):
+                                yield b
+                        except Exception as e:
+                            self.log("  Modrinth metadata: %s" % e)
+
+            def candidates(dep):
+                yield from parent_candidates(dep)
+                queries = list(dict.fromkeys([dep] + aliases.get(dep, []) + [dep.replace("_", "-"), dep.replace("_", " ").replace("-", " ")]))
+                seen = set()
+                for query in queries:
+                    b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                    try:
+                        if b.add_mr(query, query, why):
+                            yield b
+                    except Exception as e:
+                        self.log("  Modrinth: %s" % e)
+                    try:
+                        for h in b.mr_search_full(query, limit=50, libs=True).get("hits", []):
+                            pid = h["project_id"]
+                            if pid in seen:
+                                continue
+                            seen.add(pid)
+                            candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                            if candidate.add_mr(pid, h["title"], why):
+                                yield candidate
+                    except Exception as e:
+                        self.log("  Modrinth: %s" % e)
+                if not net.cf_key:
+                    self.log("  CurseForge: нужен API-ключ в настройках")
+                    return
+                seen = set()
+                for query in queries:
+                    b = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                    try:
+                        for hit in b.cf_search(query, 50):
+                            pid = hit["id"]
+                            if pid in seen:
+                                continue
+                            seen.add(pid)
+                            candidate = P.Builder(net, m["mc"], m["loader"], self.log, base_opt=False)
+                            if candidate.add_cf(hit, why):
+                                yield candidate
+                    except Exception as e:
+                        self.log("  CurseForge: %s" % e)
+
+            attempted = set()
+            pending = list(todo)
+            for dep in pending:
+                if dep in attempted:
                     continue
-                b.install_to(self.I.game_dir(name))
-                if not b.bad:
-                    ZL.record_meta(self.I, name, b.mods)
-                    found += 1
+                attempted.add(dep)
+                if dep not in self.missing_deps(name):
+                    continue
+                self.log("Ищу зависимость %s (Modrinth / CurseForge)" % dep)
+                for b in candidates(dep):
+                    try:
+                        # Download and check once in a temporary directory. Commit only if the
+                        # required ID is supplied and no new hard Fabric issues are introduced.
+                        self._ensure_mutable(name)
+                        ZL.install_mod_transaction(self.I, name, b, m, "", "", required_dep=dep)
+                        if dep not in self.missing_deps(name):
+                            found += 1
+                            pending.extend(d for d in self.missing_deps(name) if d not in attempted and d not in pending)
+                            break
+                    except Exception as e:
+                        self.log("  ! %s: %s" % (dep, e))
+            lost = self.missing_deps(name)
             if lost:
-                self.log("Не нашёл на Modrinth: %s. Поищи вручную." % ", ".join(lost), "err")
+                self.log("Не удалось подтвердить или установить зависимости: %s. Проверь версию игры и загрузчик." % ", ".join(lost), "err")
             return found
+        if inline:
+            return fn()
         return self.job("Ставлю недостающие моды", fn, lambda n: ("Добавлено недостающих модов: %d" % n) if n else None)
 
     def disable_incompatible(self, name):
+        self._ensure_mutable(name)
         self.meta(name)
         n = 0
         for fn in list(self.incompat.get(name, [])):
@@ -415,7 +731,8 @@ class App:
         self.log("Выключено неподходящих модов: %d" % n, "ok")
         return {"ok": True, "n": n}
 
-    def change_version(self, name, mc, loader):
+    def change_version(self, name, mc, loader, loader_version=None):
+        self._ensure_mutable(name)
         m = self.meta(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
@@ -424,7 +741,13 @@ class App:
             raise C.LauncherError("Неизвестный загрузчик.")
         if not mc or not all(ch.isalnum() or ch in ".-_" for ch in mc):
             raise C.LauncherError("Версия игры написана странно.")
-        if (mc, loader) == (m["mc"], m["loader"]):
+        import re
+        loader_version = str(loader_version or "").strip() or None
+        if loader == "vanilla":
+            loader_version = None
+        if loader_version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,127}", loader_version):
+            raise C.LauncherError("Некорректная версия загрузчика.")
+        if (mc, loader, loader_version) == (m["mc"], m["loader"], m.get("loader_version")):
             raise C.LauncherError("Версия и загрузчик те же, менять нечего.")
         md = self.I.mods_dir(name)
         if os.path.isdir(md) and self.I.mods(name):
@@ -434,7 +757,7 @@ class App:
                 keep = os.path.join(self.I.path(name), "mods-backup-%s-%s-%d" % (m["mc"], m["loader"], n))
                 n += 1
             shutil.copytree(md, keep)
-        self.I.update(name, mc=mc, loader=loader)
+        self.I.update(name, mc=mc, loader=loader, loader_version=loader_version)
         self.updates.pop(name, None)
         self.incompat.pop(name, None)
         self.log("Сборка «%s»: теперь %s, %s. Старые моды сохранены в папке mods-backup-…" % (name, mc, loader), "ok")
@@ -496,13 +819,13 @@ class App:
             try:
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
-                return K.import_pack(tmp, self.I, net, self.log)
+                return self._staged_import(tmp, net)
             finally:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
-        return self.job("Скачиваю сборку", fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Скачиваю: " + title, fn, lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
 
     def duplicate(self, name, new_name=None):
         if self.running(name):
@@ -534,24 +857,90 @@ class App:
             raise C.LauncherError("В этой сборке ещё нет миров.")
         bdir = os.path.join(self.I.path(name), "backups")
         os.makedirs(bdir, exist_ok=True)
-        path = os.path.join(bdir, "миры-%s.zip" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+        stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
 
         def fn():
-            with zipfile.ZipFile(path + ".part", "w", zipfile.ZIP_DEFLATED) as z:
-                for r, _, fs in os.walk(saves):
-                    for f in fs:
-                        full = os.path.join(r, f)
-                        z.write(full, os.path.relpath(full, saves))
-            os.replace(path + ".part", path)
+            self._ensure_mutable(name)
+            path, k = os.path.join(bdir, "миры-%s.zip" % stamp), 2
+            while os.path.exists(path):      # две копии в одну секунду не затирают друг друга
+                path = os.path.join(bdir, "миры-%s-%d.zip" % (stamp, k))
+                k += 1
+            part = path + ".part"
+            try:
+                with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                    for r, _, fs in os.walk(saves):
+                        for f in fs:
+                            full = os.path.join(r, f)
+                            z.write(full, os.path.relpath(full, saves))
+                os.replace(part, path)
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
             return os.path.basename(path)
         return self.job("Копия миров", fn, lambda n: "Копия миров сохранена: %s" % n)
+
+    def restore_worlds(self, name, filename):
+        """Restore an archive into staging, preserve the existing saves directory."""
+        self.meta(name)
+        self._ensure_mutable(name)
+        if not isinstance(filename, str) or not filename.lower().endswith(".zip") or os.path.basename(filename) != filename or chr(92) in filename:
+            raise C.LauncherError("Некорректное имя резервной копии.")
+        bdir = os.path.join(self.I.path(name), "backups")
+        archive = K.safe_path(bdir, filename)
+        if not os.path.isfile(archive):
+            raise C.LauncherError("Резервная копия не найдена.")
+        def fn():
+            import tempfile
+            import stat
+            self._ensure_mutable(name)
+            gd = self.I.game_dir(name)
+            saves = os.path.join(gd, "saves")
+            with tempfile.TemporaryDirectory(prefix=".restore-", dir=gd) as stage:
+                target = os.path.join(stage, "saves")
+                os.makedirs(target)
+                with zipfile.ZipFile(archive) as z:
+                    seen = set()
+                    for info in z.infolist():
+                        if info.is_dir():
+                            continue
+                        if stat.S_ISLNK(info.external_attr >> 16):
+                            raise C.LauncherError("Архив содержит символическую ссылку.")
+                        out = K.safe_path(target, info.filename)
+                        key = os.path.normcase(out)
+                        if key in seen:
+                            raise C.LauncherError("Повторяющийся файл в архиве.")
+                        seen.add(key)
+                        os.makedirs(os.path.dirname(out), exist_ok=True)
+                        with z.open(info) as src, open(out, "xb") as dest:
+                            shutil.copyfileobj(src, dest, length=1024*1024)
+                    if not seen:
+                        raise C.LauncherError("Резервная копия пуста.")
+                rollback = None
+                if os.path.exists(saves):
+                    rollback = tempfile.mkdtemp(prefix="before-restore-", dir=bdir)
+                    os.replace(saves, os.path.join(rollback, "saves"))
+                try:
+                    os.replace(target, saves)
+                except Exception:
+                    if rollback:
+                        os.replace(os.path.join(rollback, "saves"), saves)
+                        os.rmdir(rollback)
+                    raise
+                if rollback:
+                    self.log("Предыдущие миры сохранены: " + rollback)
+            return filename
+        return self.job("Восстанавливаю миры", fn, lambda n: "Миры восстановлены: " + n)
+
+    def java_install(self, component):
+        return self.job("Устанавливаю Java", lambda: self.L.install_java_component(component),
+                        lambda p: "Java проверена: " + p, cancellable=True)
 
     # ---- импорт и экспорт
     def import_pack(self, path):
         if not os.path.isfile(path):
             raise C.LauncherError("Файл не найден: %s" % path)
-        return self.job("Импортирую сборку", lambda: K.import_pack(path, self.I, self.net_factory(), self.log),
-                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n)
+        return self.job("Импорт: " + os.path.basename(path), lambda: self._staged_import(path, self.net_factory()),
+                        lambda n: "Сборка «%s» добавлена. Нажми «Играть»: игра скачается при первом запуске." % n, independent=True)
 
     def export_pack(self, name, path, worlds=False):
         self.meta(name)
@@ -559,6 +948,7 @@ class App:
                         lambda p: "Готово: %s" % p)
 
     def smart_mem(self, name):
+        self._ensure_mutable(name)
         n = len(self.I.mods(name))
         v = X.suggest_mem(n, shaders=bool(X.list_packs(self.I.game_dir(name), "shader")))
         self.I.update(name, mem=v)
@@ -577,6 +967,7 @@ class App:
         return [{"name": s["name"], "ip": s["ip"]} for s in X.read_servers(os.path.join(self.I.game_dir(name), "servers.dat"))]
 
     def server_add(self, name, sname, ip):
+        self._ensure_mutable(name)
         self.meta(name)
         X.split_addr(ip)
         p = os.path.join(self.I.game_dir(name), "servers.dat")
@@ -588,6 +979,7 @@ class App:
         self.touch()
 
     def server_remove(self, name, ip):
+        self._ensure_mutable(name)
         self.meta(name)
         p = os.path.join(self.I.game_dir(name), "servers.dat")
         X.write_servers(p, [s for s in X.read_servers(p) if s["ip"] != ip])
@@ -607,6 +999,7 @@ class App:
                         lambda fn: "Добавлено: %s" % fn)
 
     def pack_remove(self, name, kind, fn):
+        self._ensure_mutable(name)
         self.meta(name)
         X.remove_pack(self.I.game_dir(name), kind, fn)
         self.touch()
@@ -643,14 +1036,22 @@ class App:
 
     def rename_mem(self, a):
         name = a["name"]
+        self._ensure_mutable(name)
         self.meta(name)
         mem = max(1024, min(32768, int(a.get("mem", 4096))))
-        self.I.update(name, mem=mem)
+        updates = {"mem": mem}
         if "jvm_args" in a:
-            self.I.update(name, jvm_args=str(a["jvm_args"]).strip())
+            updates["jvm_args"] = str(a["jvm_args"]).strip()
+        if "java_path" in a:
+            path = str(a["java_path"]).strip()
+            if path and not os.path.isfile(path):
+                raise C.LauncherError("Java не найдена: " + path)
+            updates["java_path"] = path
+        self.I.update(name, **updates)
         self.touch()
 
     def delete(self, name):
+        self._ensure_mutable(name)
         if self.running(name):
             raise C.LauncherError("Сначала закрой игру.")
         self.I.delete(name)
@@ -673,6 +1074,8 @@ class App:
                     acc = au.wait(dev)
                     self.A.add(acc)
                     self.log("Вошёл как %s" % acc["name"], "ok")
+                    if self.A.session_only:
+                        self.log("Системное хранилище недоступно: вход Microsoft сохранён только до закрытия лаунчера.")
                 except C.LauncherError as e:
                     self.log(str(e), "err")
                 self.touch()
@@ -704,10 +1107,10 @@ class App:
         for k, lo, hi in (("win_w", 320, 7680), ("win_h", 240, 4320), ("workers", 1, 32)):
             if a.get(k):
                 self.cfg[k] = max(lo, min(hi, int(a[k])))
-        for k in ("fullscreen", "hide_on_play", "show_console", "update_check"):
+        for k in ("fullscreen", "hide_on_play", "show_console", "update_check", "discord_presence", "animated_background"):
             if k in a:
                 self.cfg[k] = bool(a[k])
-        P.save_cfg(self.cfg)
+        P.save_cfg(self.cfg, self.cfg_path)
         self.touch()
 
 

@@ -467,9 +467,9 @@ def make_shortcut(name, cmd):
         body = '@echo off\r\nstart "" %s\r\n' % __import__("subprocess").list2cmdline(full)
     else:
         path = os.path.join(d, fname + ".desktop")
-        esc = lambda x: '"%s"' % x.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")  # noqa: E731
+        esc = lambda x: '"%s"' % re.sub(r"[\x00-\x1f\x7f]", " ", x).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`").replace("%", "%%")  # noqa: E731
         body = ("[Desktop Entry]\nType=Application\nName=%s\nComment=Torchlight\nExec=%s\nTerminal=false\nCategories=Game;\n"
-                % (name, " ".join(esc(x) for x in full)))
+                % (fname, " ".join(esc(x) for x in full)))
     with io.open(path, "w", encoding="utf-8", newline="") as f:
         f.write(body)
     try:
@@ -501,50 +501,123 @@ def _toml_blocks(text):
     return blocks
 
 
+def read_fabric_json(z, member="fabric.mod.json"):
+    """Accept raw control characters inside strings seen in real Fabric mods.
+    Invalid structure, UTF-8 and required fields are still rejected.
+    """
+    meta = z.getinfo(member) if isinstance(member, str) else member
+    if meta.file_size > 1024 * 1024:
+        raise ValueError("Метаданные превышают допустимый размер")
+    raw = z.read(meta).decode("utf-8-sig")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        if not exc.msg.startswith("Invalid control character"):
+            raise
+        data = json.loads(raw, strict=False)
+    if not isinstance(data, dict):
+        raise ValueError("Некорректный объект fabric.mod.json")
+    return data
+
+
+def read_mod_archive(z, depth=0, budget=None):
+    """Read loader metadata, including declared bundled JARs (Fabric/Quilt)."""
+    import io
+    import zipfile
+    if budget is None:
+        budget = [128 * 1024 * 1024, 256]
+    info = None
+    names = set(z.namelist())
+    if "fabric.mod.json" in names:
+        j = read_fabric_json(z)
+        deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
+        prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
+        info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
+    elif "quilt.mod.json" in names:
+        q = json.loads(z.read("quilt.mod.json").decode("utf-8-sig")).get("quilt_loader", {})
+        deps = []
+        for d in q.get("depends") or []:
+            if isinstance(d, str):
+                deps.append(d)
+            elif isinstance(d, dict) and not d.get("optional"):
+                deps.append(d.get("id", ""))
+        prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
+        info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
+                "deps": [d for d in deps if d and d not in SYSTEM_IDS], "provides": [x for x in prov if x]}
+    else:
+        for fn in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
+            if fn in names:
+                bl = _toml_blocks(z.read(fn).decode("utf-8-sig", "replace"))
+                mods = [b[1] for b in bl if b[0] == "mods" and b[1].get("modId")]
+                deps = []
+                for h, kv in bl:
+                    if h.startswith("dependencies") and kv.get("modId"):
+                        req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
+                        if req and kv["modId"] not in SYSTEM_IDS:
+                            deps.append(kv["modId"])
+                if mods:
+                    info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,
+                            "provides": [m["modId"] for m in mods[1:]]}
+                break
+
+    if depth >= 8:
+        return info
+    nested = []
+    for manifest in ("fabric.mod.json", "quilt.mod.json"):
+        if manifest not in names:
+            continue
+        data = read_fabric_json(z) if manifest == "fabric.mod.json" else json.loads(z.read(manifest).decode("utf-8-sig"))
+        entries = data.get("jars", []) if manifest == "fabric.mod.json" else data.get("quilt_loader", {}).get("jars", [])
+        for entry in entries:
+            path = entry if isinstance(entry, str) else entry.get("file", "") if isinstance(entry, dict) else ""
+            if path and path in names and path not in nested:
+                nested.append(path)
+    if "META-INF/jarjar/metadata.json" in names:
+        data = json.loads(z.read("META-INF/jarjar/metadata.json"))
+        for entry in data.get("jars", []):
+            path = entry.get("path", "")
+            if path in names and path not in nested:
+                nested.append(path)
+    for path in nested:
+        try:
+            size = z.getinfo(path).file_size
+            if size > budget[0] or budget[1] <= 0:
+                continue
+            budget[0] -= size
+            budget[1] -= 1
+            with zipfile.ZipFile(io.BytesIO(z.read(path))) as child:
+                sub = read_mod_archive(child, depth + 1, budget)
+            if not sub:
+                continue
+            if info is None:
+                info = sub
+            else:
+                info["provides"] = list(dict.fromkeys(info["provides"] + [sub["id"]] + sub["provides"]))
+                info["deps"] = list(dict.fromkeys(info["deps"] + sub["deps"]))
+        except (ValueError, OSError, KeyError, zipfile.BadZipFile):
+            continue
+    return info
+
+
 def read_mod(path):
-    """Что за мод внутри jar: {'id', 'name', 'deps': [id...], 'provides': [id...]} или None, если не распознали."""
+    """Read and cache metadata for a mod and its bundled dependencies."""
     import zipfile
     try:
         st = os.stat(path)
-        key = (path, st.st_mtime, st.st_size)
-        if key in _MOD_CACHE:
-            return _MOD_CACHE[key]
-        info = None
-        with zipfile.ZipFile(path) as z:
-            names = set(z.namelist())
-            if "fabric.mod.json" in names:
-                j = json.loads(z.read("fabric.mod.json").decode("utf-8-sig"))
-                deps = [k for k in (j.get("depends") or {}) if k not in SYSTEM_IDS]
-                prov = [x if isinstance(x, str) else x.get("id", "") for x in (j.get("provides") or [])]
-                info = {"id": j.get("id", ""), "name": j.get("name") or j.get("id", ""), "deps": deps, "provides": [x for x in prov if x]}
-            elif "quilt.mod.json" in names:
-                q = json.loads(z.read("quilt.mod.json").decode("utf-8-sig")).get("quilt_loader", {})
-                deps = []
-                for d in q.get("depends") or []:
-                    if isinstance(d, str):
-                        deps.append(d)
-                    elif isinstance(d, dict) and not d.get("optional"):
-                        deps.append(d.get("id", ""))
-                prov = [x if isinstance(x, str) else x.get("id", "") for x in (q.get("provides") or [])]
-                info = {"id": q.get("id", ""), "name": (q.get("metadata") or {}).get("name") or q.get("id", ""),
-                        "deps": [d for d in deps if d and d not in SYSTEM_IDS], "provides": [x for x in prov if x]}
-            else:
-                for fn in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
-                    if fn in names:
-                        bl = _toml_blocks(z.read(fn).decode("utf-8-sig", "replace"))
-                        mods = [b[1] for b in bl if b[0] == "mods" and b[1].get("modId")]
-                        deps = []
-                        for h, kv in bl:
-                            if h.startswith("dependencies") and kv.get("modId"):
-                                req = kv.get("mandatory", "").lower() == "true" or kv.get("type", "").lower() == "required"
-                                if req and kv["modId"] not in SYSTEM_IDS:
-                                    deps.append(kv["modId"])
-                        if mods:
-                            info = {"id": mods[0]["modId"], "name": mods[0].get("displayName") or mods[0]["modId"], "deps": deps,
-                                    "provides": [m["modId"] for m in mods[1:]]}
-                        break
-        _MOD_CACHE[key] = info
-        return info
+        key = (path, st.st_mtime_ns, st.st_size)
+        if key not in _MOD_CACHE:
+            with zipfile.ZipFile(path) as z:
+                info = read_mod_archive(z)
+                if info and (not isinstance(info.get("id"), str) or
+                             not all(isinstance(v, str) for v in info.get("provides", [])) or
+                             not all(isinstance(v, str) for v in info.get("deps", [])) or
+                             not isinstance(info.get("name"), str)):
+                    info = None
+                # A bounded cache avoids accumulating every old version of every mod.
+                if len(_MOD_CACHE) >= 4096:
+                    _MOD_CACHE.clear()
+                _MOD_CACHE[key] = info
+        return _MOD_CACHE[key]
     except Exception:
         return None
 
@@ -576,3 +649,152 @@ def mod_graph(mods_dir, files):
             if o and o != fn:
                 out[o]["needed_by"].append((infos[fn] or {}).get("name") or fn)
     return out
+
+
+def fabric_version_matches(version, predicate):
+    """Conservative subset of Fabric predicates; None means not understood."""
+    import re
+    if isinstance(predicate, list):
+        results = [fabric_version_matches(version, p) for p in predicate]
+        return True if True in results else None if None in results else False
+    if not isinstance(predicate, str):
+        return None
+    def parts(v):
+        v = v.split("+", 1)[0]
+        if not re.fullmatch(r"\d+(?:\.\d+)*", v):
+            return None
+        return tuple(int(x) for x in v.split("."))
+    results = []
+    for token in predicate.split():
+        if token == "*":
+            results.append(True)
+            continue
+        m = re.fullmatch(r"(>=|<=|>|<|=)?(.+)", token)
+        op, target = m.group(1) or "=", m.group(2)
+        if op == "=" and version == target:
+            results.append(True)
+            continue
+        if op == "=" and re.fullmatch(r"\d+(?:\.\d+)*\.(?:x|X|\*)", target):
+            v = parts(version)
+            prefix = parts(target.rsplit(".", 1)[0])
+            results.append(None if v is None else v[:len(prefix)] == prefix)
+            continue
+        a, b = parts(version), parts(target)
+        if a is None or b is None:
+            results.append(None)
+            continue
+        n = max(len(a), len(b))
+        a, b = a + (0,) * (n-len(a)), b + (0,) * (n-len(b))
+        results.append({"=": a == b, ">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op])
+    return False if False in results else None if not results or None in results else True
+
+
+def fabric_manifests(mods_dir, files, errors=None):
+    """Read client-visible Fabric metadata, including bounded declared nested JARs."""
+    import zipfile
+    result = []
+    budget = [128 * 1024 * 1024, 512]
+    def invalid(owner, reason):
+        if errors is not None:
+            errors.append({"kind": "invalid", "mod": owner, "target": "fabric.mod.json",
+                           "required": reason, "file": owner})
+
+    def visit(z, owner, depth):
+        if depth > 8:
+            return
+        try:
+            metadata = z.getinfo("fabric.mod.json")
+        except KeyError:
+            return  # Some bundled libraries intentionally have no Fabric metadata.
+        try:
+            if metadata.file_size > 1024 * 1024:
+                invalid(owner, "Метаданные превышают допустимый размер")
+                return
+            j = read_fabric_json(z, metadata)
+            if not isinstance(j, dict) or not isinstance(j.get("id"), str) or not j["id"]:
+                raise ValueError("Некорректный ID мода")
+            if not isinstance(j.get("version"), str) or not j["version"]:
+                raise ValueError("Некорректная версия мода")
+            if j.get("environment") == "server":
+                return
+            for key in ("provides", "jars"):
+                if key in j and not isinstance(j[key], list):
+                    raise ValueError("Некорректное поле " + key)
+            if not all(isinstance(v, str) for v in j.get("provides", [])):
+                raise ValueError("Некорректные ID в provides")
+            for key in ("depends", "breaks", "conflicts"):
+                if key in j and not isinstance(j[key], dict):
+                    raise ValueError("Некорректное поле " + key)
+            result.append((owner, depth, j))
+            for entry in j.get("jars", []):
+                path = entry.get("file") if isinstance(entry, dict) else entry
+                if not isinstance(path, str):
+                    invalid(owner, "Некорректный путь вложенного JAR")
+                    continue
+                try:
+                    size = z.getinfo(path).file_size
+                    if size > budget[0] or budget[1] <= 0:
+                        continue
+                    budget[0] -= size
+                    budget[1] -= 1
+                    with zipfile.ZipFile(io.BytesIO(z.read(path))) as child:
+                        visit(child, owner, depth + 1)
+                except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+                    invalid(owner, "Не читается вложенный JAR: " + path)
+        except (KeyError, OSError, ValueError, TypeError, RuntimeError, zipfile.BadZipFile) as e:
+            invalid(owner, str(e))
+    for fn in files:
+        try:
+            with zipfile.ZipFile(os.path.join(mods_dir, fn)) as z:
+                visit(z, fn, 0)
+        except (OSError, zipfile.BadZipFile):
+            invalid(fn, "JAR не открывается")
+    return result
+
+
+def fabric_preflight(mods_dir, files, java_version=None, minecraft=None, loader_version=None):
+    """Report definite metadata conflicts; unknown predicates are not guessed."""
+    issues = []
+    manifests = fabric_manifests(mods_dir, files, errors=issues)
+    by_id = {}
+    for fn, depth, j in manifests:
+        aliases = [x for x in (j.get("provides") or []) if isinstance(x, str)]
+        for mid in [j["id"]] + aliases:
+            by_id.setdefault(mid, []).append((fn, depth, j))
+    for mid, entries in by_id.items():
+        roots = [(fn, j) for fn, depth, j in entries if depth == 0 and j["id"] == mid]
+        if len(roots) > 1:
+            issues.append({"kind": "duplicate", "mod": mid, "target": mid, "required": "one installed version",
+                           "actual": ", ".join(str(j.get("version", "?")) for _, j in roots), "file": roots[0][0]})
+    for fn, depth, j in manifests:
+        for kind in ("depends", "breaks", "conflicts"):
+            rules = j.get(kind) or {}
+            if not isinstance(rules, dict):
+                continue
+            for dep, pred in rules.items():
+                candidates = by_id.get(dep, [])
+                if dep in ("java", "minecraft", "fabricloader", "fabric-loader"):
+                    version = java_version if dep == "java" else minecraft if dep == "minecraft" else loader_version
+                    if version is None:
+                        continue
+                    candidates = [("", 0, {"version": str(version)})]
+                elif dep in SYSTEM_IDS:
+                    continue
+                if not candidates:
+                    if kind == "depends":
+                        issues.append({"kind": "missing", "mod": j["id"], "target": dep, "required": str(pred), "file": fn})
+                    continue
+                versions = [(other, str(md.get("version", ""))) for other, _, md in candidates if md is not j]
+                if not versions:
+                    continue
+                matches = [(other, version, fabric_version_matches(version, pred)) for other, version in versions]
+                # Fabric may select one of multiple bundled versions; report only definite failures.
+                if kind == "depends":
+                    bad = all(match is False for _, _, match in matches)
+                else:
+                    bad = all(match is True for _, _, match in matches)
+                if bad:
+                    other, version, _ = matches[0]
+                    issues.append({"kind": "version" if kind == "depends" else kind, "mod": j["id"], "target": dep,
+                                   "required": str(pred), "actual": version, "file": fn, "other_file": other})
+    return issues

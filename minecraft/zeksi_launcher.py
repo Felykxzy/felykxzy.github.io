@@ -16,8 +16,14 @@ def refresh_account(accounts, auth):
     acc = accounts.current()
     if not acc:
         raise C.LauncherError("Сначала добавь игрока: ник для офлайн или вход через Microsoft.")
-    if acc["type"] == "microsoft" and acc.get("expires", 0) < time.time():
-        new = auth.refresh(acc.get("refresh", ""))
+    if acc["type"] == "microsoft" and (not acc.get("token") or acc.get("expires", 0) < time.time()):
+        if not auth or not acc.get("refresh"):
+            raise C.LauncherError("Вход Microsoft устарел. Войди заново.")
+        new = auth.refresh(acc["refresh"])
+        if new.get("uuid") != acc.get("uuid"):
+            raise C.LauncherError("Microsoft вернул другой профиль. Войди заново.")
+        if not new.get("refresh"):
+            new["refresh"] = acc["refresh"]
         accounts.add(new)
         return new
     return acc
@@ -30,10 +36,28 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
     acc = refresh_account(accounts, auth)
     gd = I.game_dir(name)
     o = opts or {}
-    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, o.get("java_path") or None)
+    if meta["loader"] == "fabric":
+        import mc_extras as X
+        issues = X.fabric_preflight(I.mods_dir(name), I.mods(name), minecraft=meta["mc"], loader_version=meta.get("loader_version"))
+        hard = [i for i in issues if i["kind"] != "conflicts"]
+        if hard:
+            raise C.LauncherError("Исправь несовместимые моды перед запуском: " + "; ".join(
+                "%s → %s (%s)" % (i["mod"], i["target"], i["required"]) for i in hard[:12]))
+    inst = L.install(meta["mc"], None if meta["loader"] == "vanilla" else meta["loader"], gd, meta.get("java_path") or o.get("java_path") or None, loader_version=meta.get("loader_version"))
+    if meta["loader"] == "fabric":
+        import mc_extras as X
+        manifests = X.fabric_manifests(I.mods_dir(name), I.mods(name))
+        java_rules = [(j["id"], j["depends"]["java"]) for _, _, j in manifests
+                      if isinstance(j.get("depends"), dict) and "java" in j["depends"]]
+        if java_rules:
+            inst["java"] = L.compatible_java(inst["version"], java_rules, inst["java"],
+                                             allow_switch=not bool(meta.get("java_path") or o.get("java_path")))
     L.log("Запускаю игру как %s" % acc["name"])
     import shlex
-    jvm = shlex.split(o.get("jvm_args") or "") + shlex.split(meta.get("jvm_args") or "")
+    try:
+        jvm = [x for a in (o.get("jvm_args"), meta.get("jvm_args")) for x in shlex.split(a or "", posix=(os.name != "nt"))]
+    except ValueError:
+        raise C.LauncherError("В параметрах Java не закрыта кавычка. Проверь поле «Параметры Java».")
     game = []
     if o.get("fullscreen"):
         game += ["--fullscreen"]
@@ -47,20 +71,13 @@ def play(L, I, accounts, auth, name, on_line=None, popen=None, opts=None):
 
 def record_meta(I, name, mods):
     """Запоминаем, какой файл какому моду принадлежит (для списка и обновлений)."""
-    import json as _j
-    p = os.path.join(I.path(name), "mods-meta.json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            d = _j.load(f)
-    except Exception:
-        d = {}
-    for m in mods:
-        d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", "")}
-    with open(p, "w", encoding="utf-8") as f:
-        _j.dump(d, f, ensure_ascii=False, indent=1)
+    def put(d):
+        for m in mods:
+            d[m["filename"]] = {"title": m["title"], "src": m.get("src", ""), "pid": m.get("pid", ""), "version_id": m.get("version_id")}
+    I.edit_meta(name, put)
 
 
-def add_one_mod(I, net, name, source, item, log):
+def add_one_mod(I, net, name, source, item, log, version_id=None, replace_file=None):
     meta = next((i for i in I.list() if i["name"] == name), None)
     if not meta:
         raise C.LauncherError("Выбери сборку на вкладке «Игры».")
@@ -68,19 +85,241 @@ def add_one_mod(I, net, name, source, item, log):
         raise C.LauncherError("В чистой игре без загрузчика моды не работают. Создай сборку с Fabric.")
     b = P.Builder(net, meta["mc"], meta["loader"], log, base_opt=False)
     if source == "CurseForge":
-        ok = b.add_cf(item, "ты выбрал")
+        ok = b.add_cf(item, "ты выбрал", file_id=version_id)
     else:
-        ok = b.add_mr(item["id"], item["title"], "ты выбрал")
+        ok = b.add_mr(item["id"], item["title"], "ты выбрал", version_id=version_id)
     if not ok or not b.mods:
         if b.manual:
             raise C.LauncherError("Автор запретил скачивание программами. Ссылка: %s" % b.manual[0]["link"])
         raise C.LauncherError("Для Minecraft %s и %s у этого мода нет версии." % (meta["mc"], meta["loader"]))
-    b.install_to(I.game_dir(name))
-    bad = {t for t, _ in b.bad}
-    record_meta(I, name, [m for m in b.mods if m["title"] not in bad])
-    if b.bad:
-        raise C.LauncherError("Не скачалось: " + "; ".join("%s (%s)" % x for x in b.bad))
+    install_mod_transaction(I, name, b, meta, source, str(item["id"]), replace_file)
     return [m["title"] for m in b.mods]
+
+
+def install_mod_transaction(I, name, builder, instance, source, pid, replace_file=None, required_dep=None):
+    """Stage the candidate files; reject newly introduced Fabric errors; keep rollback copies."""
+    import json
+    import shutil
+    import tempfile
+    import mc_extras as X
+    md = I.mods_dir(name)
+    os.makedirs(md, exist_ok=True)
+    mp = os.path.join(I.path(name), "mods-meta.json")
+    try:
+        with open(mp, encoding="utf-8") as f:
+            oldmeta = json.load(f)
+    except (OSError, ValueError):
+        oldmeta = {}
+    def valid_file(fn):
+        return isinstance(fn, str) and fn == os.path.basename(fn) and "/" not in fn and chr(92) not in fn
+    if replace_file:
+        if not valid_file(replace_file) or not os.path.isfile(os.path.join(md, replace_file)):
+            raise C.LauncherError("Исходный мод не найден.")
+        mm = oldmeta.get(replace_file.removesuffix(".disabled"), {})
+        if mm.get("src") != source or str(mm.get("pid")) != pid:
+            raise C.LauncherError("Источник выбранного мода не совпадает.")
+    old_enabled = I.mods(name)
+    baseline = X.fabric_preflight(md, old_enabled, minecraft=instance["mc"], loader_version=instance.get("loader_version")) if instance["loader"] == "fabric" else []
+    def signatures(issues):
+        return {(i["kind"], i["mod"], i["target"], i["required"]) for i in issues if i["kind"] != "conflicts"}
+    from mc_packs import safe_path
+    # Validate every provider filename BEFORE handing it to the downloader.
+    candidate_names = [m["filename"] for m in builder.mods]
+    if not candidate_names or len({n.casefold() for n in candidate_names}) != len(candidate_names):
+        raise C.LauncherError("Нет файлов мода или повторяются их имена.")
+    for fn in candidate_names:
+        if not valid_file(fn) or not fn.lower().endswith(".jar"):
+            raise C.LauncherError("Некорректное имя файла мода.")
+        safe_path(md, fn)
+    with tempfile.TemporaryDirectory(prefix=".mod-stage-", dir=I.path(name)) as stage:
+        target = os.path.join(stage, "mods")
+        os.makedirs(target)
+        builder.install_to(stage)
+        if builder.bad or builder.manual:
+            raise C.LauncherError("Не удалось скачать все обязательные файлы: " +
+                                  "; ".join("%s (%s)" % x for x in builder.bad) +
+                                  "; ".join(m["title"] for m in builder.manual))
+        # Replace known files from the same provider/project, never guess from filename alone.
+        newfiles = {m["filename"]: m for m in builder.mods}
+        remove = set()
+        for fn in os.listdir(md):
+            if not fn.lower().endswith((".jar", ".jar.disabled")):
+                continue
+            mm = oldmeta.get(fn.removesuffix(".disabled"), {})
+            for m in builder.mods:
+                if mm.get("src") == m.get("src") and mm.get("pid") and str(mm["pid"]) == str(m.get("pid")):
+                    remove.add(fn)
+            if fn in newfiles:
+                if fn not in remove:
+                    with open(os.path.join(md, fn), "rb") as f:
+                        ok, _ = P.check_bytes(f.read(), newfiles[fn])
+                    if not ok:
+                        raise C.LauncherError("Файл с таким именем уже существует: " + fn)
+                remove.add(fn)
+        if replace_file:
+            remove.add(replace_file)
+        if required_dep:
+            # Repair is additive: never replace, enable, or downgrade an existing mod.
+            for fn in sorted(remove):
+                if fn not in newfiles or fn not in old_enabled:
+                    raise C.LauncherError("Исправление требует замены установленного мода: " + fn)
+                with open(os.path.join(md, fn), "rb") as f:
+                    ok, _ = P.check_bytes(f.read(), newfiles[fn])
+                if not ok:
+                    raise C.LauncherError("Исправление требует другой версии: " + fn)
+                del newfiles[fn]
+            remove.clear()
+        # Keep disabled replacements disabled; dependencies remain enabled.
+        disabled = bool(replace_file and replace_file.endswith(".disabled"))
+        names = {fn: fn + ".disabled" if disabled and m.get("src") == source and str(m.get("pid")) == pid else fn
+                 for fn, m in newfiles.items()}
+        proposed = os.path.join(stage, "proposed")
+        os.makedirs(proposed)
+        for fn in old_enabled:
+            if fn not in remove:
+                try:
+                    os.link(os.path.join(md, fn), os.path.join(proposed, fn))
+                except OSError:
+                    shutil.copy2(os.path.join(md, fn), os.path.join(proposed, fn))
+        for fn, dest in names.items():
+            if not valid_file(fn) or not os.path.isfile(os.path.join(target, fn)):
+                raise C.LauncherError("Некорректный файл мода.")
+            if dest.endswith(".jar"):
+                shutil.copy2(os.path.join(target, fn), os.path.join(proposed, dest))
+        if required_dep:
+            supplied = set()
+            existing_ids = set()
+            for fn in old_enabled:
+                info = X.read_mod(os.path.join(md, fn))
+                if info and info["id"]:
+                    existing_ids.add(info["id"])
+            for fn in newfiles:
+                info = X.read_mod(os.path.join(target, fn))
+                if info:
+                    if info["id"] and info["id"] in existing_ids:
+                        raise C.LauncherError("Исправление создаёт дубликат мода: " + info["id"])
+                    if info["id"]:
+                        existing_ids.add(info["id"])
+                    supplied.update([info["id"]] + info["provides"])
+            if required_dep not in supplied:
+                raise C.LauncherError("Скачанный мод не содержит зависимость: " + required_dep)
+            graph = X.mod_graph(proposed, sorted(os.listdir(proposed)))
+            if any(required_dep in g["missing"] for g in graph.values()):
+                raise C.LauncherError("Зависимость всё ещё отсутствует: " + required_dep)
+        if instance["loader"] == "fabric":
+            after = X.fabric_preflight(proposed, os.listdir(proposed), minecraft=instance["mc"], loader_version=instance.get("loader_version"))
+            introduced = signatures(after) - signatures(baseline)
+            if introduced:
+                raise C.LauncherError("Установка создаёт новые конфликты: " +
+                                      "; ".join("%s → %s (%s)" % (m, t, r) for _, m, t, r in sorted(introduced)))
+        backup_root = os.path.join(I.path(name), "mod-backups")
+        os.makedirs(backup_root, exist_ok=True)
+        backup = tempfile.mkdtemp(prefix="mods-", dir=backup_root)
+        moved, installed = [], []
+        try:
+            if remove:
+                with open(os.path.join(backup, "mods-meta.json"), "w", encoding="utf-8") as f:
+                    json.dump(oldmeta, f, ensure_ascii=False, indent=2)
+            for fn in sorted(remove):
+                os.replace(os.path.join(md, fn), os.path.join(backup, fn))
+                moved.append(fn)
+            for fn, dest in names.items():
+                if os.path.exists(os.path.join(md, dest)):
+                    raise C.LauncherError("Файл уже существует: " + dest)
+                os.replace(os.path.join(target, fn), os.path.join(md, dest))
+                installed.append(dest)
+            updated = {fn: v for fn, v in oldmeta.items() if fn not in {x.removesuffix(".disabled") for x in remove}}
+            for fn, m in newfiles.items():
+                updated[fn] = {k: m.get(k) for k in ("title", "src", "pid", "version_id")}
+            tempmeta = os.path.join(stage, "mods-meta.json")
+            with open(tempmeta, "w", encoding="utf-8") as f:
+                json.dump(updated, f, ensure_ascii=False, indent=2)
+            if moved:
+                with open(os.path.join(backup, "transaction.json"), "w", encoding="utf-8") as f:
+                    json.dump({"before": oldmeta, "after": updated,
+                               "removed": {fn: C.sha1_file(os.path.join(backup, fn)) for fn in moved},
+                               "installed": {fn: C.sha1_file(os.path.join(md, fn)) for fn in installed}},
+                              f, ensure_ascii=False, indent=2)
+            os.replace(tempmeta, mp)
+        except Exception:
+            journal = os.path.join(backup, "transaction.json")
+            if os.path.isfile(journal):
+                os.remove(journal)
+            for fn in installed:
+                os.remove(os.path.join(md, fn))
+            for fn in moved:
+                os.replace(os.path.join(backup, fn), os.path.join(md, fn))
+            raise
+        if not moved:
+            os.rmdir(backup)
+
+
+def mod_restore_points(I, name):
+    root = os.path.join(I.path(name), "mod-backups")
+    if not os.path.isdir(root):
+        return []
+    return sorted((n for n in os.listdir(root) if n.startswith("mods-") and
+                   os.path.isfile(os.path.join(root, n, "transaction.json"))),
+                  key=lambda n: os.path.getmtime(os.path.join(root, n, "transaction.json")), reverse=True)
+
+
+def restore_mod_transaction(I, name, point):
+    """Undo a recorded replacement only if the current files still match it."""
+    import json, tempfile, shutil
+    from mc_packs import safe_path
+    if point not in mod_restore_points(I, name):
+        raise C.LauncherError("Точка восстановления не найдена.")
+    root = os.path.join(I.path(name), "mod-backups")
+    backup = safe_path(root, point)
+    md = I.mods_dir(name)
+    mp = os.path.join(I.path(name), "mods-meta.json")
+    journal = os.path.join(backup, "transaction.json")
+    with open(journal, encoding="utf-8") as f:
+        t = json.load(f)
+    with open(mp, encoding="utf-8") as f:
+        if json.load(f) != t["after"]:
+            raise C.LauncherError("После обновления список модов изменился. Сначала откати более поздние изменения.")
+    def verify(base, files):
+        for fn, digest in files.items():
+            if os.path.basename(fn) != fn or chr(92) in fn or not fn.lower().endswith((".jar", ".jar.disabled")):
+                raise C.LauncherError("Некорректное имя в точке восстановления.")
+            p = safe_path(base, fn)
+            if not os.path.isfile(p) or C.sha1_file(p) != digest:
+                raise C.LauncherError("Файл изменён или отсутствует: " + fn)
+    verify(md, t["installed"])
+    verify(backup, t["removed"])
+    for fn in t["removed"]:
+        if os.path.exists(safe_path(md, fn)) and fn not in t["installed"]:
+            raise C.LauncherError("Существующий файл нельзя заменить: " + fn)
+    # Preserve the newer files for manual recovery, never delete them outright.
+    undo = tempfile.mkdtemp(prefix="before-undo-", dir=root)
+    moved, restored = [], []
+    try:
+        for fn in t["installed"]:
+            os.replace(safe_path(md, fn), safe_path(undo, fn))
+            moved.append(fn)
+        for fn in t["removed"]:
+            shutil.copy2(safe_path(backup, fn), safe_path(md, fn))
+            restored.append(fn)
+        with open(os.path.join(undo, "mods-meta.json"), "w", encoding="utf-8") as f:
+            json.dump(t["after"], f, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(prefix=".restore-meta-", dir=I.path(name))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(t["before"], f, ensure_ascii=False, indent=2)
+            os.replace(tmp, mp)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    except Exception:
+        for fn in restored:
+            os.remove(safe_path(md, fn))
+        for fn in moved:
+            os.replace(safe_path(undo, fn), safe_path(md, fn))
+        raise
+    # The changed metadata/hashes also prevent reapplying this point if rename fails.
+    os.replace(journal, os.path.join(backup, "restored.json"))
+    return undo
 
 
 def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_model="", per=3):
@@ -93,14 +332,29 @@ def new_instance(I, net, name, mc, loader, wish, size, base, log, ai_key="", ai_
             log("ИИ подбирает моды…")
             wish, note = P.ai_pick(net, P.clean_key(ai_key), ai_model or "openai/gpt-4o-mini", wish, mc, loader, 12 if not size else min(30, size // 4 + 8))
             log("ИИ: %s" % (note or wish))
-        b = P.Builder(net, mc, loader, log, per, target=size, base_opt=base)
-        b.build(wish)
+        b = P.Builder(net, mc, loader, log, per, target=0 if ai_key else size, base_opt=base)
+        # AI names are a curated list, not permission to fill the pack with unrelated mods.
+        if ai_key:
+            _, names = P.parse_wish(wish)
+            for mod_name in names:
+                b.add_by_name(mod_name, "предложено ИИ")
+        else:
+            b.build(wish)
         if b.mods:
             _, _, report = b.install_to(I.game_dir(real))
             bad = {t for t, _ in b.bad}
             record_meta(I, real, [m for m in b.mods if m["title"] not in bad])
         else:
             log("Моды не нашлись. Сборка создана пустой, их можно добавить на вкладке «Моды».")
+    if loader == "fabric":
+        import mc_extras as X
+        issues = X.fabric_preflight(I.mods_dir(real), I.mods(real), minecraft=mc)
+        hard = [i for i in issues if i["kind"] != "conflicts"]
+        if hard:
+            warning = "Сборка скачана, но требует исправлений: " + "; ".join(
+                "%s: %s %s" % (i["mod"], i["target"], i["required"]) for i in hard[:20])
+            log(warning)
+            report = (report or "") + "\n" + warning
     return real, report
 
 

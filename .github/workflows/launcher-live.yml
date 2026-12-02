@@ -1,11 +1,18 @@
 name: Torchlight — живая проверка игры
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [torchlight-dev]
+    paths: ["minecraft/live_test.py", "minecraft/mc_core.py", "minecraft/zeksi_launcher.py", "minecraft/zeksi_app.py", "minecraft/zeksi_modpack.py", "minecraft/mc_extras.py", "minecraft/mc_packs.py", ".github/workflows/launcher-live.yml"]
+concurrency:
+  group: zexora-live-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
-      contents: write
+      contents: read
     env:
       PYTHONUTF8: "1"
       LIBGL_ALWAYS_SOFTWARE: "1"
@@ -25,14 +32,12 @@ jobs:
           sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2 || true
       - name: Живой запуск
         run: |
+          set -o pipefail
           mkdir -p live-report
-          xvfb-run -a -s "-screen 0 1280x720x24" python minecraft/live_test.py 2>&1 | tee live-report/run.txt || true
-      - name: Отчёт в ветку live-results
+          xvfb-run -a -s "-screen 0 1280x720x24" python minecraft/live_test.py 2>&1 | tee live-report/run.txt
+      - name: Отчёт проверки (без публикации или push)
         if: always()
-        run: |
-          git config user.name "github-actions"; git config user.email "actions@github.com"
-          git checkout --orphan live-results
-          git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f live-report
-          git commit -qm "живая проверка"
-          git push -f origin live-results
+        uses: actions/upload-artifact@v4
+        with:
+          name: zexora-live-report
+          path: live-report/

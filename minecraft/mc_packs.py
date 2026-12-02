@@ -6,6 +6,9 @@ import os
 import re
 import time
 import zipfile
+import shutil
+import threading
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 import mc_core as C
@@ -18,17 +21,37 @@ DEP_KEY = {"fabric": "fabric-loader", "quilt": "quilt-loader", "forge": "forge",
 
 
 def safe_path(base, rel):
-    rel = rel.replace("\\", "/").lstrip("/")
-    base = os.path.normpath(base)
-    dest = os.path.normpath(os.path.join(base, *rel.split("/")))
-    if rel == "" or dest == base or not dest.startswith(base + os.sep) or ".." in rel.split("/"):
+    # Apply Windows restrictions on every platform so imported packs remain portable.
+    if not isinstance(rel, str):
+        raise C.LauncherError("В файле сборки опасный путь.")
+    rel = rel.replace(chr(92), "/")
+    parts = rel.split("/")
+    reserved = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+    if any(not part or part in (".", "..") or part.endswith((".", " ")) or
+           any(ord(ch) < 32 or ch in ':*?"<>|' for ch in part) or
+           part.split(".", 1)[0].upper() in reserved for part in parts):
         raise C.LauncherError("В файле сборки опасный путь: %s. Такую сборку открывать не буду." % rel)
-    return dest
+    base = os.path.realpath(base)
+    dest = os.path.realpath(os.path.join(base, *parts))
+    try:
+        if os.path.commonpath([base, dest]) == base and dest != base:
+            return dest
+    except ValueError:
+        pass
+    raise C.LauncherError("В файле сборки опасный путь: %s" % rel)
+
+
+MAX_UNPACKED = 6 * 1024 ** 3
+MAX_FILES = 30000
 
 
 def extract_dir(z, prefix, dest, skip_ext=()):
     n = 0
-    for info in z.infolist():
+    infos = z.infolist()
+    if len(infos) > MAX_FILES or sum(i.file_size for i in infos) > MAX_UNPACKED:
+        raise C.LauncherError("Архив слишком большой после распаковки (похож на «бомбу»). Не распаковываю.")
+    left = MAX_UNPACKED
+    for info in infos:
         name = info.filename
         if not name.startswith(prefix) or name.endswith("/"):
             continue
@@ -38,7 +61,14 @@ def extract_dir(z, prefix, dest, skip_ext=()):
         out = safe_path(dest, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with z.open(info) as s, open(out, "wb") as d:
-            d.write(s.read())
+            while True:
+                chunk = s.read(1024 * 1024)
+                if not chunk:
+                    break
+                left -= len(chunk)
+                if left < 0:
+                    raise C.LauncherError("Архив слишком большой после распаковки. Не распаковываю.")
+                d.write(chunk)
         n += 1
     return n
 
@@ -66,21 +96,30 @@ def _fetch_many(net, jobs, log, workers=8):
     """jobs: [(path, loader_fn)] -> ничего не возвращает, пишет файлы. Ошибки собираются."""
     errs = []
     done = [0]
+    lock = threading.Lock()
+    destinations = [os.path.normcase(os.path.abspath(p)).casefold() for p, _ in jobs]
+    if len(destinations) != len(set(destinations)):
+        raise C.LauncherError("В сборке повторяются пути файлов.")
 
     def one(j):
         path, fn = j
         try:
             data = fn()
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = path + ".part"
-            with open(tmp, "wb") as f:
-                f.write(data)
-            os.replace(tmp, path)
+            fd, tmp = tempfile.mkstemp(prefix=".pack-", suffix=".part", dir=os.path.dirname(path))
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
         except Exception as e:  # noqa
             errs.append("%s: %s" % (os.path.basename(path), e))
-        done[0] += 1
-        if done[0] % 10 == 0 or done[0] == len(jobs):
-            log("Скачано файлов: %d из %d" % (done[0], len(jobs)))
+        with lock:
+            done[0] += 1
+            if done[0] % 10 == 0 or done[0] == len(jobs):
+                log("Скачано файлов: %d из %d" % (done[0], len(jobs)))
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, jobs))
     return errs
@@ -111,7 +150,8 @@ def _imp_mr(z, I, net, log, path):
     if not mc:
         raise C.LauncherError("В сборке не указана версия Minecraft.")
     loader = next((k for k, v in DEP_KEY.items() if v in dep), "vanilla")
-    name = I.create(idx.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader)
+    pin = dep.get(DEP_KEY.get(loader, ""))
+    name = I.create(idx.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin if pin and pin != "*" else None)
     gd = I.game_dir(name)
     log("Создана сборка «%s» (%s, %s)" % (name, mc, loader))
     jobs, metas = [], []
@@ -121,7 +161,9 @@ def _imp_mr(z, I, net, log, path):
         dest = safe_path(gd, f["path"])
         urls = f.get("downloads") or []
         if not urls:
-            continue
+            if (f.get("env") or {}).get("client") == "optional":
+                continue
+            raise C.LauncherError("В сборке нет ссылки на обязательный файл: " + f["path"])
         h = f.get("hashes") or {}
         chk = {"filename": os.path.basename(dest), "sha1": h.get("sha1"), "sha512": h.get("sha512"), "size": f.get("fileSize")}
 
@@ -147,7 +189,7 @@ def _imp_mr(z, I, net, log, path):
     if metas:
         _record(I, name, metas)
     if errs:
-        raise C.LauncherError("Сборка «%s» создана, но не скачалось: %s" % (name, "; ".join(errs[:4])))
+        raise C.LauncherError("Сборка «%s» не создана: не скачались файлы (%s). Проверь интернет и попробуй ещё раз." % (name, "; ".join(errs[:4])))
     return name
 
 
@@ -155,15 +197,16 @@ def _imp_cf(z, I, net, log, path):
     mf = json.loads(z.read("manifest.json").decode("utf-8-sig"))
     mcd = mf["minecraft"]
     mc = mcd.get("version")
-    loader = "vanilla"
-    for ml in mcd.get("modLoaders", []):
+    loader, pin = "vanilla", None
+    for ml in sorted(mcd.get("modLoaders", []), key=lambda item: not item.get("primary")):
         lid = ml.get("id", "")
         for k in ("neoforge", "forge", "fabric", "quilt"):
-            if lid.startswith(k):
-                loader = k
-                if ml.get("primary"):
-                    break
-    name = I.create(mf.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader)
+            if lid.startswith(k + "-"):
+                loader, pin = k, lid[len(k) + 1:]
+                break
+        if loader != "vanilla":
+            break
+    name = I.create(mf.get("name") or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin)
     gd = I.game_dir(name)
     log("Создана сборка «%s» (%s, %s)" % (name, mc, loader))
     files = [f for f in mf.get("files", []) if f.get("required", True)]
@@ -191,8 +234,10 @@ def _imp_cf(z, I, net, log, path):
             if not ok:
                 raise C.LauncherError(why)
             return data
-        jobs.append((os.path.join(gd, "mods", fn_), fn))
-        metas.append({"filename": fn_, "title": _title(fn_), "src": "CurseForge", "pid": str(pid)})
+        if fn_ != os.path.basename(fn_) or "/" in fn_ or chr(92) in fn_:
+            raise C.LauncherError("В CurseForge получено опасное имя файла.")
+        jobs.append((safe_path(os.path.join(gd, "mods"), fn_), fn))
+        metas.append({"filename": fn_, "title": _title(fn_), "src": "CurseForge", "pid": str(pid), "version_id": str(fid)})
     errs = _fetch_many(net, jobs, log)
     extract_dir(z, (mf.get("overrides") or "overrides").rstrip("/") + "/", gd)
     bad = {e.split(":")[0] for e in errs}
@@ -209,7 +254,7 @@ def _imp_prism(z, I, net, log, path):
     cfgp = next((n for n in names if n.endswith("instance.cfg")), None)
     root = (mk or cfgp)
     root = root[:root.rfind("/") + 1] if "/" in root else ""
-    mc, loader = None, "vanilla"
+    mc, loader, pin = None, "vanilla", None
     if mk:
         pack = json.loads(z.read(mk).decode("utf-8-sig"))
         rev = {v: k for k, v in P.LOADER_UID.items()}
@@ -218,13 +263,14 @@ def _imp_prism(z, I, net, log, path):
                 mc = c.get("version")
             elif c.get("uid") in rev:
                 loader = rev[c["uid"]]
+                pin = c.get("version")
     nm = ""
     if cfgp:
         m = re.search(r"^name=(.*)$", z.read(cfgp).decode("utf-8-sig", "replace"), re.M)
         nm = m.group(1).strip() if m else ""
     if not mc:
         raise C.LauncherError("В экземпляре Prism не найдена версия Minecraft.")
-    name = I.create(nm or os.path.splitext(os.path.basename(path))[0], mc, loader)
+    name = I.create(nm or os.path.splitext(os.path.basename(path))[0], mc, loader, loader_version=pin)
     gd = I.game_dir(name)
     n = 0
     for sub in (".minecraft/", "minecraft/"):
@@ -245,7 +291,9 @@ def export_pack(I, L, name, out_path, log, with_worlds=False):
         raise C.LauncherError("Нет такой сборки.")
     dep = {"minecraft": meta["mc"]}
     loader = meta["loader"]
-    if loader != "vanilla":
+    if loader != "vanilla" and meta.get("loader_version"):
+        dep[DEP_KEY[loader]] = meta["loader_version"]
+    elif loader != "vanilla":
         try:
             if loader in ("forge", "neoforge"):
                 dep[DEP_KEY[loader]] = L.loader_version(meta["mc"], loader)

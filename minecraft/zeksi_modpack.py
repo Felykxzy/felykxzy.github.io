@@ -65,7 +65,7 @@ BASE_OPT = {
 
 
 def norm(s):
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    return "".join(c for c in s.casefold() if c.isalnum())
 
 
 def parse_wish(text):
@@ -74,6 +74,11 @@ def parse_wish(text):
     for part in re.split(r"[,;\n]+", text or ""):
         p = part.strip()
         if not p:
+            continue
+        if p.startswith("mod:"):
+            name = p[4:].strip()
+            if name and name not in names:
+                names.append(name)
             continue
         low = p.lower()
         hit = False
@@ -100,6 +105,8 @@ class Net:
         self.cf_key = cf_key.strip()
 
     def _open(self, url, headers=None):
+        if not str(url).lower().startswith("https://"):
+            raise urllib.error.URLError("разрешены только https-адреса: %s" % str(url)[:80])
         h = {"User-Agent": UA}
         h.update(headers or {})
         for attempt in range(4):
@@ -217,8 +224,11 @@ class Builder:
         return ["quilt", "fabric"] if self.loader == "quilt" else [self.loader]
 
     def mr_search_full(self, query, categories=None, limit=12, offset=0, index=None, libs=False):
-        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + c for c in self.cats()], ["client_side!=unsupported"]]
+        # Когда человек ищет по названию, показываем всё, в том числе библиотеки (TerraBlender, Fabric API...) и моды без пометки «клиент».
+        libs = libs or bool((query or "").strip())
+        facets = [["project_type:mod"], ["versions:" + self.mc], ["categories:" + c for c in self.cats()]]
         if not libs:
+            facets.append(["client_side!=unsupported"])
             facets.append(["categories!=library"])
         if categories:
             facets.append(["categories:" + c for c in categories])
@@ -229,59 +239,105 @@ class Builder:
     def mr_search(self, query, categories=None, limit=12, offset=0):
         return self.mr_search_full(query, categories, limit, offset).get("hits", [])
 
-    def mr_version(self, pid):
+    def mr_versions(self, pid):
         q = urllib.parse.urlencode({"loaders": json.dumps(self.cats()), "game_versions": json.dumps([self.mc])})
         vs = self.net.json("%s/project/%s/version?%s" % (MR, pid, q))
         if not vs:
-            return None
-        rel = [v for v in vs if v.get("version_type") == "release"]
-        return (rel or vs)[0]
+            return []
+        return sorted(vs, key=lambda v: v.get("version_type") != "release")
 
-    def add_mr(self, pid, title, why, depth=0):
-        key = "mr:" + pid
-        if key in self.seen_ids or norm(title) in self.seen:
-            return True
-        if pid in self.incompat:
-            self.log("  - %s: пропускаю, он не дружит с «%s»" % (title, self.incompat[pid]))
-            return True
-        v = self.mr_version(pid)
-        if not v:
+    def mr_version(self, pid):
+        vs = self.mr_versions(pid)
+        return vs[0] if vs else None
+
+    def add_mr(self, pid, title, why, depth=0, version_id=None):
+        """Resolve required dependencies transactionally, including pinned versions."""
+        if depth > 100:
             return False
-        files = v.get("files") or []
+        try:
+            existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None) if pid else None
+            candidates = [None] if version_id or existing else self.mr_versions(pid)[:8] if pid else []
+            for candidate in candidates:
+                snapshot = (list(self.mods), set(self.seen_ids), set(self.seen), dict(self.incompat))
+                try:
+                    if self._add_mr(pid, title, why, depth, version_id, candidate):
+                        return True
+                except Exception as e:
+                    self.log("  ! %s: %s" % (title, e))
+                self.mods[:], self.seen_ids, self.seen, self.incompat = snapshot
+        except Exception as e:
+            self.log("  ! %s: %s" % (title, e))
+        return False
+
+    def _add_mr(self, pid, title, why, depth, version_id, candidate=None):
+        if depth > 100:
+            raise RuntimeError("Слишком глубокая цепочка зависимостей")
+        if version_id:
+            v = self.net.json(MR + "/version/" + urllib.parse.quote(str(version_id), safe=""))
+            if pid and v.get("project_id") != pid:
+                return False
+            pid = v.get("project_id")
+            if self.mc not in v.get("game_versions", []) or not set(self.cats()).intersection(v.get("loaders", [])):
+                return False
+        else:
+            if not pid:
+                return False
+            existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
+            if existing:
+                return True
+            v = candidate
+        if not v or not pid:
+            return False
+        pid = v.get("project_id") or pid
+        existing = next((m for m in self.mods if m.get("src") == "Modrinth" and m.get("pid") == pid), None)
+        if existing:
+            return not version_id or existing.get("version_id") == version_id
+        conflict = self.incompat.get(pid) or self.incompat.get("version:" + str(v.get("id")))
+        if conflict:
+            self.log("  - %s: конфликт с %s" % (title, conflict))
+            return False
+        files = [f for f in v.get("files", []) if str(f.get("filename", "")).lower().endswith(".jar")
+                 and os.path.basename(f["filename"]) == f["filename"] and "\\\\" not in f["filename"]
+                 and f.get("url", "").startswith("https://")]
         f = next((x for x in files if x.get("primary")), files[0] if files else None)
-        if not f:
+        if not f or any(m["filename"] == f["filename"] for m in self.mods):
             return False
         deps = v.get("dependencies") or []
-        if any(d.get("dependency_type") == "incompatible" and ("mr:" + str(d.get("project_id"))) in self.seen_ids for d in deps):
-            self.log("  - %s: не дружит с уже добавленным модом, пропускаю" % title)
-            return True
-        self.seen_ids.add(key)
+        for d in deps:
+            if d.get("dependency_type") == "incompatible":
+                other = d.get("project_id")
+                pinned = d.get("version_id")
+                if any(m.get("src") == "Modrinth" and
+                       ((pinned and m.get("version_id") == pinned) or (not pinned and other and m.get("pid") == other))
+                       for m in self.mods):
+                    return False
+        self.seen_ids.add("mr:" + pid)
         self.seen.add(norm(title))
         hs = f.get("hashes") or {}
-        entry = {"title": title, "filename": f["filename"], "url": f["url"], "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"), "src": "Modrinth", "why": why, "pid": pid}
-        self.mods.append(entry)
+        self.mods.append({"title": title, "filename": f["filename"], "url": f["url"],
+                          "sha1": hs.get("sha1"), "sha512": hs.get("sha512"), "size": f.get("size"),
+                          "src": "Modrinth", "why": why, "pid": pid, "version_id": v.get("id")})
         for d in deps:
-            if d.get("dependency_type") == "incompatible" and d.get("project_id"):
-                self.incompat[d["project_id"]] = title
-        self.log("  + %s (Modrinth)" % title)
-        if depth < 4:
-            lost = None
-            for d in deps:
-                if d.get("dependency_type") == "required" and d.get("project_id"):
-                    try:
-                        p = self.net.json("%s/project/%s" % (MR, d["project_id"]))
-                    except Exception:
-                        continue
-                    if not self.add_mr(d["project_id"], p.get("title", d["project_id"]), "нужен для «%s»" % title, depth + 1) and not lost:
-                        lost = p.get("title", d["project_id"])
-            if lost:
-                # без обязательного мода этот не запустится: убираем его
-                if entry in self.mods:
-                    self.mods.remove(entry)
-                self.seen_ids.discard(key)
-                self.seen.discard(norm(title))
-                self.log("  - %s: убрал, для него нет нужного мода «%s» под %s %s" % (title, lost, self.loader, self.mc))
+            if d.get("dependency_type") == "incompatible":
+                if d.get("version_id"):
+                    self.incompat["version:" + d["version_id"]] = title
+                elif d.get("project_id"):
+                    self.incompat[d["project_id"]] = title
+        for d in deps:
+            if d.get("dependency_type") != "required":
+                continue
+            other, pinned = d.get("project_id"), d.get("version_id")
+            if not other and pinned:
+                other = self.net.json(MR + "/version/" + urllib.parse.quote(str(pinned), safe="")).get("project_id")
+            if not other:
+                self.log("  ! Неизвестная обязательная зависимость: %s" % d)
                 return False
+            p = self.net.json(MR + "/project/" + urllib.parse.quote(str(other), safe=""))
+            label = p.get("title", other)
+            if not self.add_mr(other, label, "нужен для «%s»" % title, depth + 1, pinned):
+                self.log("  ! %s: не удалось подобрать зависимость %s" % (title, label))
+                return False
+        self.log("  + %s (Modrinth)" % title)
         return True
 
     # --- CurseForge ---
@@ -293,17 +349,22 @@ class Builder:
                         modLoaderType=CF_LOADER[self.loader], sortField=2, sortOrder="desc", pageSize=limit)
         return r.get("data", [])
 
-    def add_cf(self, mod, why, depth=0):
+    def add_cf(self, mod, why, depth=0, file_id=None):
         title = mod.get("name", "?")
         key = "cf:%s" % mod["id"]
         if key in self.seen_ids or norm(title) in self.seen:
             return True
-        r = self.net.cf("/mods/%s/files" % mod["id"], gameVersion=self.mc, modLoaderType=CF_LOADER[self.loader], pageSize=10)
+        r = self.net.cf("/mods/%s/files" % mod["id"], gameVersion=self.mc, modLoaderType=CF_LOADER[self.loader], pageSize=50 if file_id else 10)
         files = r.get("data", [])
+        if file_id:
+            files = [f for f in files if str(f.get("id")) == str(file_id)]
         if not files:
             return False
         rel = [f for f in files if f.get("releaseType") == 1]
         f = (rel or files)[0]
+        filename = str(f.get("fileName", ""))
+        if not filename.lower().endswith(".jar") or "/" in filename or chr(92) in filename or os.path.basename(filename) != filename:
+            return False
         self.seen_ids.add(key)
         self.seen.add(norm(title))
         link = (mod.get("links") or {}).get("websiteUrl") or "https://www.curseforge.com/minecraft/mc-mods/" + mod.get("slug", "")
@@ -312,7 +373,7 @@ class Builder:
             self.log("  ! %s (CurseForge): скачай вручную" % title)
             return True
         sha1 = next((h["value"] for h in f.get("hashes", []) if h.get("algo") == 1), None)
-        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why, "pid": str(mod["id"])})
+        self.mods.append({"title": title, "filename": f["fileName"], "url": f["downloadUrl"], "sha1": sha1, "size": f.get("fileLength"), "src": "CurseForge", "why": why, "pid": str(mod["id"]), "version_id": str(f.get("id", ""))})
         self.log("  + %s (CurseForge)" % title)
         if depth < 3:
             for d in f.get("dependencies") or []:
@@ -325,15 +386,37 @@ class Builder:
                         pass
         return True
 
+    def resolve_mr_name(self, name, why):
+        """Exact project slug/title first; libraries are valid named results."""
+        wanted = norm(name)
+        if not wanted:
+            return False
+        slug = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-")
+        if slug:
+            try:
+                p = self.net.json(MR + "/project/" + urllib.parse.quote(slug, safe=""))
+                if p.get("project_type") == "mod" and wanted in (norm(p.get("title", "")), norm(p.get("slug", ""))):
+                    if self.add_mr(p["id"], p["title"], why):
+                        return True
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    self.log("  Modrinth: %s" % e)
+            except Exception as e:
+                self.log("  Modrinth: %s" % e)
+        hits = self.mr_search_full(name, limit=50, libs=True).get("hits", [])
+        for h in hits:
+            if wanted in (norm(h.get("title", "")), norm(h.get("slug", "")), norm(h.get("project_id", ""))):
+                if self.add_mr(h["project_id"], h["title"], why):
+                    return True
+        return False
+
     # --- по названию: сначала Modrinth, потом CurseForge ---
     def add_by_name(self, name, why):
         if len(self.mods) >= self.max_total:
             return
         try:
-            for h in self.mr_search(name, limit=5):
-                if norm(name) in norm(h["title"]) or norm(h["title"]) in norm(name):
-                    if self.add_mr(h["project_id"], h["title"], why):
-                        return
+            if self.resolve_mr_name(name, why):
+                return
         except Exception as e:
             self.log("  Modrinth не ответил на «%s»: %s" % (name, e))
         if self.cf_ok():
@@ -797,7 +880,7 @@ def ai_pick(net, key, model, text, mc, loader, want=12):
     kws = [dict(GENRES)[g][0] for g in (o.get("genres") or []) if g in AI_KEYS]
     if not mods and not kws:
         raise RuntimeError("ИИ ничего не подобрал. Опиши подробнее.")
-    return ", ".join(mods + kws), str(o.get("note") or "")
+    return ", ".join(["mod:" + m for m in mods] + kws), str(o.get("note") or "")
 
 
 def detect_instance(folder):
@@ -836,20 +919,29 @@ def detect_instance(folder):
     return mods, mc, loader
 
 
-def load_cfg():
+def load_cfg(path=None):
     try:
-        with io.open(CONFIG, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        with io.open(path or CONFIG, encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
         return {}
 
 
-def save_cfg(d):
+def save_cfg(d, path=None):
+    import tempfile
+    dest = os.path.abspath(path or CONFIG)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", dir=os.path.dirname(dest))
     try:
-        with io.open(CONFIG, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
-    except Exception:
-        pass
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 # ---------- окно ----------

@@ -53,7 +53,7 @@ def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\
         txt = game_text(name)
         seen_m = bool(re.search(markers, txt))
         seen_r = bool(re.search(render, txt))
-        if seen_r:
+        if seen_m and seen_r:
             break
         if not app.running(name):
             break
@@ -73,7 +73,9 @@ def launch(name, markers, render="Backend library|LWJGL version|Created: \\d+x\\
     if not seen_m:
         crash = app.crash.get(name)
         raise RuntimeError("не дошла до загрузки игры. Хвост журнала: %s. Разбор: %s" % (tail, crash))
-    return "дошла до загрузки" + (", экран открылся" if seen_r else ", но до экрана не дошла (на виртуальной видеокарте это бывает)") + ("" if alive else ", ПРОЦЕСС УЖЕ ЗАКРЫЛСЯ")
+    if not seen_r or not alive:
+        raise RuntimeError("Не подтверждена инициализация графики или игра завершилась: " + tail)
+    return "Подтверждены маркеры загрузки и графики; процесс был активен до остановки (не проверка главного меню)"
 
 
 def step(title, fn):
@@ -136,6 +138,12 @@ def t_change_version():
     return "обновлений для новой версии: %d, моды: %s. %s" % (len(upd), ", ".join(mods), r)
 
 
+# 4b. Quilt
+def t_quilt():
+    create("Квилт", "1.21.1", "quilt")
+    return launch("Квилт", r"Quilt Loader|Loading Minecraft.*Quilt")
+
+
 # 5. Forge
 def t_forge():
     create("Фордж", "1.20.1", "forge")
@@ -164,7 +172,11 @@ def t_pack():
 
 
 # 8. Каталог готовых сборок: поиск и установка маленькой сборки
+catalog_instance = None
+
+
 def t_catalog():
+    global catalog_instance
     r = app.modpack_search({"q": "", "source": "Modrinth"})
     assert r["total"] > 100 and r["items"], "каталог пустой: %s" % r["total"]
     r2 = app.modpack_search({"q": "optimized", "source": "Modrinth"})
@@ -176,12 +188,13 @@ def t_catalog():
     new = {i["name"] for i in app.I.list()} - before
     assert new, "сборка «%s» не установилась: %s" % (pick["title"], last_lines(10))
     n = list(new)[0]
+    catalog_instance = n
     return "каталог: %d сборок; «%s» установилась как «%s», модов: %d" % (r["total"], pick["title"], n, len(app.I.mods(n)))
 
 
 # 8б. Запуск сборки, скачанной из каталога (много модов, новая версия игры)
 def t_catalog_launch():
-    n = next((i["name"] for i in app.I.list() if "fabulously" in i["name"].lower()), None)
+    n = catalog_instance
     assert n, "сборки из каталога нет"
     m = app.meta(n)
     r = launch(n, r"Loading Minecraft \S+ with Fabric Loader|Setting user: Tester", limit=900)
@@ -219,7 +232,7 @@ def t_update():
 
 for title, fn in (("Ваниль 1.21.1: настоящий запуск", t_vanilla), ("Fabric 1.21.1 + Fabric API с Modrinth", t_fabric),
                   ("Выключатель мода и зависимости", t_toggle), ("Смена версии Fabric 1.21.1 → 1.20.1 и запуск", t_change_version),
-                  ("Forge 1.20.1 через установщик", t_forge), ("NeoForge 1.21.1 через установщик", t_neoforge),
+                  ("Quilt 1.21.1: настоящий запуск", t_quilt), ("Forge 1.20.1 через установщик", t_forge), ("NeoForge 1.21.1 через установщик", t_neoforge),
                   ("Экспорт и импорт .mrpack", t_pack), ("Каталог готовых сборок", t_catalog), ("Запуск сборки из каталога", t_catalog_launch),
                   ("Копия, ярлык, статистика", t_misc), ("Релиз и проверка обновления лаунчера", t_update)):
     step(title, fn)
@@ -229,4 +242,4 @@ with open(os.path.join(OUT, "report.md"), "w", encoding="utf-8") as f:
     for t, s, d, sec in rows:
         f.write("| %s | %s | %.1f | %s |\n" % (t, s, sec / 60.0, d.replace("|", "/").replace("\n", " ")[:900]))
 note(open(os.path.join(OUT, "report.md"), encoding="utf-8").read())
-sys.exit(0)
+sys.exit(1 if any(status != "ok" for _, status, _, _ in rows) else 0)

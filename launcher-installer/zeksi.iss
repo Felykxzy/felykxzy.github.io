@@ -1,9 +1,17 @@
 ﻿[Setup]
-AppName=Torchlight
-AppVersion=2.0
-AppPublisher=Torchlight
+#ifdef PreviewBuild
+AppName=Zexora Launcher Preview
+AppId=ZexoraPreview
+DefaultDirName={localappdata}\Programs\ZexoraPreview
+DefaultGroupName=Zexora Preview
+#else
+AppName=Zexora Launcher
+AppId=Torchlight
 DefaultDirName={localappdata}\Programs\Torchlight
-DefaultGroupName=Torchlight
+DefaultGroupName=Zexora
+#endif
+AppVersion=2.0.0-rc.2
+AppPublisher=Zexora
 PrivilegesRequired=lowest
 OutputDir=..\installer-out
 OutputBaseFilename=Torchlight-Setup
@@ -21,10 +29,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 russian.Desktop=Добавить ярлык на рабочий стол
 russian.Shortcuts=Ярлыки:
-russian.RunNow=Запустить Torchlight
+russian.RunNow=Запустить Zexora
 english.Desktop=Create a desktop shortcut
 english.Shortcuts=Shortcuts:
-english.RunNow=Start Torchlight
+english.RunNow=Start Zexora
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Shortcuts}"
@@ -33,8 +41,13 @@ Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Shortcu
 Source: "..\dist\Torchlight\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Torchlight"; Filename: "{app}\Torchlight.exe"
-Name: "{autodesktop}\Torchlight"; Filename: "{app}\Torchlight.exe"; Tasks: desktopicon
+#ifdef PreviewBuild
+Name: "{autoprograms}\Zexora Preview"; Filename: "{app}\Torchlight.exe"
+Name: "{autodesktop}\Zexora Preview"; Filename: "{app}\Torchlight.exe"; Tasks: desktopicon
+#else
+Name: "{autoprograms}\Zexora"; Filename: "{app}\Torchlight.exe"
+Name: "{autodesktop}\Zexora"; Filename: "{app}\Torchlight.exe"; Tasks: desktopicon
+#endif
 
 [Run]
 Filename: "{app}\Torchlight.exe"; Description: "{cm:RunNow}"; Flags: nowait postinstall
