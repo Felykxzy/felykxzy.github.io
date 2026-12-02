@@ -122,3 +122,11 @@ for handler in (C._HttpsOnly(), P.SecureRedirect()):
         except __import__("urllib.error",fromlist=["URLError"]).URLError:
             pass
 print("HTTPS downgrade and cross-origin credential redirects rejected")
+
+# Secret scrubbing must preserve other crash information and older files.
+with tempfile.TemporaryDirectory() as td:
+    p=os.path.join(td,"hs_err_pid123.log")
+    with open(p,"w",encoding="utf-8") as f:f.write("fatal --accessToken sample-secret-token")
+    C.redact_game_reports(td,("sample-secret-token",),__import__("time").time()-1)
+    with open(p,encoding="utf-8") as f:assert f.read()=="fatal --accessToken [REDACTED]"
+print("Game crash report credential scrubbing verified")

@@ -210,13 +210,24 @@ def check_url(url):
         raise urllib.error.URLError("разрешены только https-адреса: %s" % str(url)[:80])
 
 
-def http_get(url, headers=None):
+def http_get(url, headers=None, cancel=None):
     check_url(url)
     h = {"User-Agent": UA}
     h.update(headers or {})
     req = urllib.request.Request(url, headers=h)
     with urllib.request.build_opener(_HttpsOnly).open(req, timeout=60) as resp:
-        data = resp.read()
+        chunks = []
+        deadline = time.monotonic() + 300
+        while True:
+            if cancel is not None:
+                cancel()
+            if time.monotonic() > deadline:
+                raise urllib.error.URLError("Истекло время загрузки")
+            chunk = resp.read1(256 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = b"".join(chunks)
         cl = resp.headers.get("Content-Length")
         if cl and cl.isdigit() and len(data) != int(cl):
             raise urllib.error.URLError("скачалось %d из %d байт" % (len(data), int(cl)))
@@ -571,7 +582,7 @@ class Accounts:
 class Launcher:
     def __init__(self, root=None, fetch=None, log=print, progress=None, workers=12, retry_wait=1.0):
         self.root = root or default_root()
-        self.fetch = fetch or http_get
+        self.fetch = fetch or (lambda url: http_get(url, cancel=self.check_cancel))
         self.log = log
         self.progress = progress or (lambda done, total, label: None)
         self.workers = workers
@@ -1272,6 +1283,11 @@ class Launcher:
             kw["creationflags"] = NO_WINDOW
         self.check_cancel()
         proc = (popen or subprocess.Popen)(cmd, **kw)
+        if account.get("type") == "microsoft":
+            try:
+                proc._zexora_secrets = tuple(x for x in (account.get("token"), account.get("refresh")) if x)
+            except AttributeError:
+                pass
         if on_line is not None and proc.stdout is not None:
             def pump():
                 for line in iter(proc.stdout.readline, b""):
@@ -1285,6 +1301,39 @@ class Launcher:
                         pass
             threading.Thread(target=pump, daemon=True).start()
         return proc
+
+
+def redact_game_reports(game_dir, secrets, since):
+    """Best-effort scrub of game-generated logs after process exit."""
+    import glob
+    values = tuple(str(x).encode("utf-8") for x in secrets if x)
+    if not values:
+        return
+    patterns = ("hs_err_pid*.log", "replay_pid*.log", "logs/latest.log", "logs/debug.log", "crash-reports/*.txt")
+    for pattern in patterns:
+        for path in glob.glob(os.path.join(game_dir, pattern)):
+            try:
+                if os.path.islink(path) or not os.path.isfile(path) or os.path.getmtime(path) < since - 2:
+                    continue
+                if os.path.getsize(path) > 64 * 1024 * 1024:
+                    continue
+                with open(path, "rb") as f:
+                    raw = f.read()
+                clean = raw
+                for secret in values:
+                    clean = clean.replace(secret, b"[REDACTED]")
+                if clean == raw:
+                    continue
+                fd, tmp = tempfile.mkstemp(prefix=".redacted-", dir=os.path.dirname(path))
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(clean)
+                    os.replace(tmp, path)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+            except OSError:
+                continue
 
 
 # ---------------------------------------------------------------- сборки (экземпляры)

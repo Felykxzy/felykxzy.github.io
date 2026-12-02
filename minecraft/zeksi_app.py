@@ -68,6 +68,15 @@ class App:
 
     # ---- события для окна
     def log(self, text, kind="info"):
+        text = str(text)
+        cfg = self.cfg
+        secrets = [cfg.get("ai_key"), cfg.get("cf_key")]
+        for account in getattr(getattr(self, "A", None), "list", []):
+            if account.get("type") == "microsoft":
+                secrets.extend((account.get("token"), account.get("refresh")))
+        for secret in secrets:
+            if secret and len(str(secret)) >= 8:
+                text = text.replace(str(secret), "[REDACTED]")
         with self.lock:
             self.seq += 1
             self.lines.append({"id": self.seq, "t": time.strftime("%H:%M:%S"), "text": str(text), "kind": kind})
@@ -356,6 +365,9 @@ class App:
             X.record_session(self.root, name, t0, secs)
         except Exception:
             pass
+        C.redact_game_reports(self.I.game_dir(name), getattr(proc, "_zexora_secrets", ()), t0)
+        if hasattr(proc, "_zexora_secrets"):
+            proc._zexora_secrets = ()
         if code not in (0, None) and name not in self.stopped and secs > 3:
             text = "\n".join(self.gamelog.get(name, [])[-200:]) + "\n" + X.newest_crash_text(self.I.game_dir(name), t0)
             self.crash[name] = {"exit": code, "causes": X.analyze_crash(text, code), "at": int(time.time())}
@@ -565,6 +577,25 @@ class App:
             self.updates[name] = failed
             return done
         return self.job("Обновляю моды", fn, lambda n: "Обновлено модов: %d" % n)
+
+    def prune_mod_backups(self, name, keep=10):
+        self.meta(name)
+        self._ensure_mutable(name)
+        if not isinstance(keep, int) or not 1 <= keep <= 100:
+            raise C.LauncherError("Некорректный лимит копий.")
+        def fn():
+            self._ensure_mutable(name)
+            root = os.path.join(self.I.path(name), "mod-backups")
+            # Only delete old complete restore points; keep manual/undo archives.
+            points = ZL.mod_restore_points(self.I, name)
+            removed = 0
+            for point in points[keep:]:
+                path = K.safe_path(root, point)
+                if not os.path.islink(path) and os.path.isdir(path):
+                    shutil.rmtree(path)
+                    removed += 1
+            return removed
+        return self.job("Очистка копий модов", fn, lambda n: "Удалено старых точек восстановления: %d" % n)
 
     def mod_restore_points(self, name):
         self.meta(name)
