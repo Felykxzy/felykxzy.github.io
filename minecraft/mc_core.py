@@ -3,6 +3,7 @@
 Всё обращение в интернет идёт через одну функцию fetch(url) -> bytes, её можно подменить в тестах."""
 import concurrent.futures
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -657,7 +658,8 @@ class Launcher:
         cache = os.path.join(self.root, "download-cache")
         os.makedirs(cache, exist_ok=True)
         part = safe_join(cache, key + ".part")
-        lock = self._download_locks[int(key[:8], 16) % len(self._download_locks)]
+        path_key = hashlib.sha256(os.path.normcase(os.path.realpath(path)).encode()).hexdigest()
+        lock = self._download_locks[int(path_key[:8], 16) % len(self._download_locks)]
         with lock:
             if self._ok(path, digest, size):
                 return False
@@ -691,6 +693,8 @@ class Launcher:
                         if status == 206:
                             m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", resp.headers.get("Content-Range", ""))
                             if not offset or not m:
+                                if offset:
+                                    os.remove(part)
                                 raise LauncherError("Некорректный ответ Range")
                             start, end, total = map(int, m.groups())
                             if start != offset or end != total - 1 or (expected is not None and total != expected) or (length is not None and length != end - start + 1):
@@ -730,7 +734,7 @@ class Launcher:
                     return True
                 except DownloadCancelled:
                     raise
-                except (OSError, ValueError, LauncherError) as e:
+                except (OSError, ValueError, LauncherError, http.client.HTTPException) as e:
                     last = e
                     if attempt < 2:
                         if self.cancel_event is not None:
