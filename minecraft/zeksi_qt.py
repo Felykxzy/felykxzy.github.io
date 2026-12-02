@@ -1128,6 +1128,9 @@ class InstancePage(QWidget):
         self.pack_update_b = btn(T("pack_update_copy"), "", self.update_pack_copy)
         self.pack_update_b.hide()
         l6.addWidget(self.pack_update_b, 0, Qt.AlignmentFlag.AlignLeft)
+        self.pack_inplace_b = btn(T("pack_update_inplace"), "", self.update_pack_inplace)
+        self.pack_inplace_b.hide()
+        l6.addWidget(self.pack_inplace_b, 0, Qt.AlignmentFlag.AlignLeft)
         l6.addStretch(1)
         self.tabs.addTab(t6, T("components"))
         extra = QWidget()
@@ -1222,6 +1225,7 @@ class InstancePage(QWidget):
         self.play_b.setText("▶  " + (T("running") if d["running"] else T("play")))
         self.component_summary.setText("Minecraft %s · %s %s" % (m["mc"], loader_name(m["loader"]), m.get("loader_version") or T("loader_version_auto")))
         self.pack_update_b.setVisible(bool((m.get("pack_origin") or {}).get("version")))
+        self.pack_inplace_b.setVisible(bool((m.get("pack_origin") or {}).get("version")) and isinstance(m.get("pack_manifest"), dict))
         self.update_channel.setCurrentIndex(max(0,self.update_channel.findData(m.get("update_channel","all"))))
         self.upd = d.get("updates")
         self.upd_b.setVisible(bool(self.upd))
@@ -1288,6 +1292,10 @@ class InstancePage(QWidget):
                 i = labels.index(selected)
                 self.loader_pin.setText(items[i-1]["version"] if i else "")
         run_async(lambda: self.win.app.L.loader_versions(mc, loader), ready, lambda e: self.win.toast(str(e), "err"))
+
+    def update_pack_inplace(self):
+        if self.win.ask(T("pack_update_inplace_ask"), T("pack_update_inplace")):
+            self.win.guard(lambda: self.win.app.update_modpack_copy(self.name, in_place=True))
 
     def update_pack_copy(self):
         if self.win.ask(T("pack_update_copy_ask"), T("pack_update_copy")):
