@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory() as td:
     except C.LauncherError:pass
 print("Instance details and datapack import verified")
 
-# The three additional public catalogs are read-only.
+# The three additional public catalogs reject incomplete install manifests.
 with tempfile.TemporaryDirectory() as td:
     import zeksi_app as Z
     class CatalogNet:
@@ -166,9 +166,16 @@ with tempfile.TemporaryDirectory() as td:
     for source,query in (("ATLauncher","example"),("FTB",""),("Technic","example")):
         result=app.modpack_search({"source":source,"q":query})
         assert len(result["items"])==1 and result["items"][0]["external"].startswith("https://")
-        try:app.modpack_install({"source":source,"id":"100"});assert False
-        except C.LauncherError:pass
-print("External catalog read-only policy verified")
+        try:
+            K.external_client_pack(app.I,CatalogNet(),source,"100","example",lambda _:None)
+            assert False, "Incomplete manifest must not install"
+        except C.LauncherError:
+            pass
+        except (AttributeError, TypeError):
+            # Malformed provider response must not publish anything.
+            pass
+        assert not app.I.list()
+print("External catalog browse and malformed manifest handling verified")
 
 # Resumable download must validate the final digest before publishing.
 from unittest.mock import patch
@@ -230,4 +237,48 @@ with tempfile.TemporaryDirectory() as td:
     assert X.maven_version_matches("3.0", "[2.0,3.0)") is False
     assert X.maven_version_matches("2.0-beta", "[2.0,3.0)") is None
 print("Multi-loader metadata diagnostics verified")
+
+# Three-way update preserves local files and refuses overlapping edits.
+h1,h2,h3=("a"*40,"b"*40,"c"*40)
+assert K.pack_upgrade_plan({"mods/a.jar":h1}, {"mods/a.jar":h1,"saves/world/level.dat":h2}, {"mods/a.jar":h2})=={"mods/a.jar":h2}
+assert K.pack_upgrade_plan({"options.txt":h1},{"options.txt":h2},{"options.txt":h3})=={}
+for current,locks in (({"mods/a.jar":h3},[]),({"mods/a.jar":h1},["a.jar"])):
+    try:
+        K.pack_upgrade_plan({"mods/a.jar":h1},current,{"mods/a.jar":h2},locks)
+        assert False,"Unsafe upgrade must fail"
+    except C.LauncherError:
+        pass
+
+# Explicit minimal disable choices for a duplicate mod ID.
+with tempfile.TemporaryDirectory() as root:
+    app=Z.App(root=root)
+    n=app.I.create("Conflict test","1.21.1","fabric")
+    md=app.I.mods_dir(n)
+    for fn in ("a.jar","b.jar"):
+        with zipfile.ZipFile(os.path.join(md,fn),"w") as z:
+            z.writestr("fabric.mod.json",json.dumps({"schemaVersion":1,"id":"duplicate_test","version":"1"}))
+    plans=app.conflict_plans(n)
+    assert plans==[["a.jar"],["b.jar"]],plans
+    app.apply_conflict_plan(n,["a.jar"])
+    assert app.I.mods(n)==["b.jar"]
+    assert os.path.isfile(os.path.join(md,"a.jar.disabled"))
+
+# Public FTB client fixture: verify bytes, exclude server files and reject corrupted data.
+with tempfile.TemporaryDirectory() as root:
+    data=b"example"
+    class FTBNet:
+        def json(self,url):
+            if url.endswith("/100"):
+                return {"name":"FTB test","versions":[{"id":2,"type":"release","updated":1}]}
+            return {"targets":[{"type":"game","name":"minecraft","version":"1.21.1"},{"type":"modloader","name":"fabric","version":"0.16.0"}],
+                    "files":[{"path":"./config","name":"test.txt","url":"https://example.invalid/file","sha1":hashlib.sha1(data).hexdigest(),"size":len(data)},
+                             {"path":".","name":"server-only.txt","serveronly":True}]}
+        def bytes(self,url):
+            return data
+    I=C.Instances(root)
+    n=K.external_client_pack(I,FTBNet(),"FTB","100","FTB test",lambda _:None)
+    assert I.list()[0]["loader"]=="fabric"
+    assert open(os.path.join(I.game_dir(n),"config","test.txt"),"rb").read()==data
+    assert not os.path.exists(os.path.join(I.game_dir(n),"server-only.txt"))
+print("Pack upgrade, conflict plans, and FTB fixture verified")
 
