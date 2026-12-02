@@ -1149,7 +1149,7 @@ class InstancePage(QWidget):
         screen = QWidget()
         sl = QVBoxLayout(screen)
         sr = QHBoxLayout()
-        sr.addWidget(btn(T("refresh"),"",self.refresh_screenshots))
+        sr.addWidget(btn(T("refresh_screenshots"),"",self.refresh_screenshots))
         sr.addWidget(btn(T("open_screenshots"),"",lambda:self.win.guard(lambda:self.win.app.open_folder(self.name,"screenshots"))))
         sr.addStretch(1)
         sl.addLayout(sr)
@@ -2422,7 +2422,7 @@ class ShowCard(QFrame):
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
         v.setSpacing(0)
-        v.addWidget(Cover(m["name"], 108, 15))
+        v.addWidget(Cover(m["name"], 108, 15, icon_path=m.get("icon_path","")))
         body = QWidget()
         b = QVBoxLayout(body)
         b.setContentsMargins(14, 10, 14, 10)
@@ -2610,7 +2610,7 @@ class PackBrowserPage(QWidget):
         self.q.setPlaceholderText(T("search_modpacks"))
         self.q.setClearButtonEnabled(True)
         self.src = QComboBox()
-        self.src.addItems(["Modrinth", "CurseForge"])
+        self.src.addItems(["Modrinth", "CurseForge", "FTB", "ATLauncher", "Technic"])
         top.addWidget(self.q, 1)
         top.addWidget(self.src)
         v.addLayout(top)
@@ -2658,13 +2658,16 @@ class PackBrowserPage(QWidget):
             if tok != self.token:
                 return
             for it in r["items"]:
-                row = ResultRow(it, False, self.add, self.icons, T("install"))
+                row = ResultRow(it, False, self.add, self.icons, T("external_catalog") if it.get("external") else T("install"))
                 li = QListWidgetItem()
                 li.setSizeHint(QSize(100, 70))
                 self.list.addItem(li)
                 self.list.setItemWidget(li, row)
             self.total = r["total"]
-            self.hint.setText(T("found_n", self.total) if r["items"] or self.offset else T("nothing_found"))
+            message = T("found_n", self.total) if r["items"] or self.offset else T("nothing_found")
+            if q["source"] in ("FTB","ATLauncher","Technic"):
+                message += " · " + T("external_preview")
+            self.hint.setText(message)
             self.more.setVisible(self.list.count() < self.total and bool(r["items"]))
 
         def err(e):
@@ -2673,6 +2676,9 @@ class PackBrowserPage(QWidget):
         run_async(lambda: self.win.app.modpack_search(q), ok, err)
 
     def add(self, it, b):
+        if it.get("external"):
+            QDesktopServices.openUrl(QUrl(it["external"]))
+            return
         try:
             self.win.app.modpack_install({"source": self.src.currentText(), "id": it["id"], "title": it.get("title", "")})
             b.setEnabled(False)

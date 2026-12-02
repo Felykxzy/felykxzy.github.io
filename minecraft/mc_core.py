@@ -903,7 +903,12 @@ class Launcher:
         except BaseException:
             if p.poll() is None:
                 p.kill()
-            p.communicate()
+            try:
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                if p.stdout:
+                    p.stdout.close()
+                p.wait(timeout=5)
             raise
         out = output.decode("utf-8", "replace") if output else ""
         if p.returncode != 0:
@@ -1314,6 +1319,9 @@ def redact_game_reports(game_dir, secrets, since):
         for path in glob.glob(os.path.join(game_dir, pattern)):
             try:
                 if os.path.islink(path) or not os.path.isfile(path) or os.path.getmtime(path) < since - 2:
+                    continue
+                root = os.path.realpath(game_dir)
+                if os.path.commonpath([root,os.path.realpath(path)]) != root:
                     continue
                 if os.path.getsize(path) > 64 * 1024 * 1024:
                     continue

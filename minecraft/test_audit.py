@@ -149,3 +149,23 @@ with tempfile.TemporaryDirectory() as td:
     try:app.import_datapack(n,"World",pack);assert False
     except C.LauncherError:pass
 print("Instance details and datapack import verified")
+
+# The three additional public catalogs are read-only.
+with tempfile.TemporaryDirectory() as td:
+    import zeksi_app as Z
+    class CatalogNet:
+        def json(self,url,headers=None):
+            if "api.atlauncher.com" in url:
+                return {"error":False,"data":[{"safeName":"Example","name":"Example","description":"test"}]}
+            if "api.feed-the-beast.com" in url:
+                return {"packs":[100]} if url.endswith("/all") else {"name":"FTB example","synopsis":"test"}
+            if "api.technicpack.net" in url:
+                return {"modpacks":{"example":{"display_name":"Technic example"}}}
+            raise AssertionError(url)
+    app=Z.App(root=td,net_factory=CatalogNet)
+    for source,query in (("ATLauncher","example"),("FTB",""),("Technic","example")):
+        result=app.modpack_search({"source":source,"q":query})
+        assert len(result["items"])==1 and result["items"][0]["external"].startswith("https://")
+        try:app.modpack_install({"source":source,"id":"100"});assert False
+        except C.LauncherError:pass
+print("External catalog read-only policy verified")

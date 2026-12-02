@@ -591,8 +591,11 @@ class App:
             points = ZL.mod_restore_points(self.I, name)
             removed = 0
             for point in points[keep:]:
+                raw = os.path.join(root,point)
+                if os.path.islink(raw) or getattr(os.path,"isjunction",lambda _:False)(raw):
+                    continue
                 path = K.safe_path(root, point)
-                if not os.path.islink(path) and os.path.isdir(path):
+                if os.path.isdir(path):
                     shutil.rmtree(path)
                     removed += 1
             return removed
@@ -866,8 +869,66 @@ class App:
         return {"ok": True}
 
     # ---- каталог сборок
+    def external_modpack_search(self, source, text, off):
+        """Browse public third-party catalogs; never run an unverified installer."""
+        import re
+        net = self.net_factory()
+        text = str(text)[:100].strip()
+        off = max(0, int(off))
+        out = []
+        if source == "ATLauncher":
+            cached = getattr(self,"_atl_catalog",None)
+            if not cached or time.monotonic()-cached[0] > 300:
+                r = net.json("https://api.atlauncher.com/v1/packs/full/public", {"User-Agent":"Zexora Launcher (https://felykxzy.github.io)"})
+                if r.get("error") or not isinstance(r.get("data"),list):
+                    raise C.LauncherError("ATLauncher: каталог недоступен.")
+                cached=(time.monotonic(),r["data"])
+                self._atl_catalog=cached
+            for p in cached[1]:
+                slug=str(p.get("safeName",""))
+                if not re.fullmatch(r"[A-Za-z0-9_-]+",slug):
+                    continue
+                title=str(p.get("name",slug))
+                desc=str(p.get("description",""))
+                if text.casefold() not in (title+" "+slug).casefold():
+                    continue
+                out.append({"id":slug,"title":title,"desc":desc,"downloads":0,"icon":"","external":"https://atlauncher.com/pack/"+slug})
+            return {"items":out[off:off+30],"total":len(out)}
+        if source == "FTB":
+            base="https://api.feed-the-beast.com/v1/modpacks/public/modpack"
+            endpoint=base+"/search/100?"+urllib.parse.urlencode({"term":text}) if text else base+"/all"
+            cached=getattr(self,"_ftb_catalog",None)
+            if not cached or cached[0]!=endpoint or time.monotonic()-cached[1]>180:
+                r=net.json(endpoint)
+                ids=[str(x) for x in r.get("packs",[]) if str(x).isdigit()]
+                cached=(endpoint,time.monotonic(),ids)
+                self._ftb_catalog=cached
+            ids=cached[2]
+            # Limit detail calls on each page to avoid excessive API traffic.
+            for pid in ids[off:off+30]:
+                p=net.json(base+"/"+pid)
+                if not isinstance(p,dict) or not p.get("name"):
+                    continue
+                out.append({"id":pid,"title":str(p["name"]),"desc":str(p.get("synopsis","")),"downloads":0,"icon":"",
+                            "external":"https://www.feed-the-beast.com/modpacks/"+pid})
+            return {"items":out,"total":len(ids)}
+        if source == "Technic":
+            if not text:
+                return {"items":[],"total":0}
+            r=net.json("https://api.technicpack.net/search/modpacks/"+urllib.parse.quote(text,safe="")+"?build=822")
+            rows=r.get("modpacks",{})
+            for slug,p in (rows.items() if isinstance(rows,dict) else []):
+                if not isinstance(p,dict) or not re.fullmatch(r"[A-Za-z0-9_-]+",str(slug)):
+                    continue
+                out.append({"id":str(slug),"title":str(p.get("display_name") or p.get("displayName") or slug),"desc":"",
+                            "downloads":0,"icon":"","external":"https://www.technicpack.net/modpacks"})
+            return {"items":out[off:off+30],"total":len(out)}
+        raise C.LauncherError("Неизвестный каталог.")
+
     def modpack_search(self, q):
         text, off = q.get("q", "").strip(), int(q.get("offset", 0))
+        if q.get("source") in ("ATLauncher","FTB","Technic"):
+            return self.external_modpack_search(q["source"],text,off)
         if q.get("source") == "CurseForge":
             net = self.net_factory()
             if not net.cf_key:
@@ -885,6 +946,8 @@ class App:
 
     def modpack_install(self, a):
         src, pid, title = a.get("source", "Modrinth"), str(a.get("id", "")), a.get("title", "") or "сборка"
+        if src not in ("Modrinth","CurseForge"):
+            raise C.LauncherError("Этот каталог пока поддерживает только просмотр.")
         if not pid or not all(ch.isalnum() or ch in "-_" for ch in pid):
             raise C.LauncherError("Не понял, какую сборку ставить.")
 
