@@ -2,7 +2,7 @@ name: Torchlight — живая проверка игры
 on:
   workflow_dispatch:
   push:
-    branches: [torchlight-dev]
+    branches: [main, torchlight-dev]
     paths: ["minecraft/live_test.py", "minecraft/mc_core.py", "minecraft/zeksi_launcher.py", "minecraft/zeksi_app.py", "minecraft/zeksi_modpack.py", "minecraft/mc_extras.py", "minecraft/mc_packs.py", ".github/workflows/launcher-live.yml"]
 concurrency:
   group: zexora-live-${{ github.ref }}

@@ -518,3 +518,53 @@ with tempfile.TemporaryDirectory() as td:
     app.check_updates(n);wait_idle(app)
     assert app.updates[n][0]["version_id"]=="beta"
 print("Component catalogs, mod locking and update channel selection verified")
+
+# A dependency resolver must not silently replace a locked installed JAR.
+with tempfile.TemporaryDirectory() as td:
+    import zeksi_launcher as ZL
+    app=Z.App(root=td)
+    n=app.I.create("Pinned dependency","1.21.1","fabric")
+    old=fabric("lib")
+    newer=jar({"fabric.mod.json":json.dumps({"id":"lib","version":"2"})})
+    md=app.I.mods_dir(n)
+    with open(os.path.join(md,"old.jar"),"wb") as f:f.write(old)
+    app.I.edit_meta(n,lambda d:d.update({"old.jar":{"src":"Modrinth","pid":"lib","title":"Lib"}}))
+    app.set_mod_locks(n,["old.jar"],True)
+    net=Net({"/project/lib/version":[ver("new.jar",newer)]},{"https://x/new.jar":newer})
+    b=P.Builder(net,"1.21.1","fabric",base_opt=False)
+    assert b.add_mr("lib","Lib","dependency")
+    try:
+        ZL.install_mod_transaction(app.I,n,b,app.meta(n),"Modrinth","lib")
+        assert False
+    except C.LauncherError as e:
+        assert "заблокирован" in str(e), str(e)
+    assert app.I.mods(n)==["old.jar"]
+    with open(os.path.join(md,"old.jar"),"rb") as f:assert f.read()==old
+
+# CurseForge update discovery and actual transactional replacement (mock API).
+with tempfile.TemporaryDirectory() as td:
+    data=jar({"fabric.mod.json":json.dumps({"id":"cf_test","version":"2"})})
+    old=fabric("cf_test")
+    class CFNet(Net):
+        def __init__(self):
+            super().__init__({},{"https://x/cf-new.jar":data})
+            self.cf_key="mock"
+        def cf(self,path,**params):
+            if path=="/mods/123/files":
+                return {"data":[{"id":456,"fileName":"cf-new.jar","displayName":"2","releaseType":1,"fileDate":"2026-01-02","downloadUrl":"https://x/cf-new.jar","fileLength":len(data),"hashes":[{"algo":1,"value":hashlib.sha1(data).hexdigest()}]}]}
+            if path=="/mods/123":
+                return {"data":{"id":123,"name":"CF test","slug":"cf-test"}}
+            raise AssertionError(path)
+    net=CFNet()
+    app=Z.App(root=td,net_factory=lambda:net)
+    n=app.I.create("CF update","1.21.1","fabric")
+    md=app.I.mods_dir(n)
+    with open(os.path.join(md,"cf-old.jar"),"wb") as f:f.write(old)
+    app.I.edit_meta(n,lambda d:d.update({"cf-old.jar":{"src":"CurseForge","pid":"123","title":"CF test","version_id":"455"}}))
+    app.check_updates(n);wait_idle(app)
+    assert app.updates[n][0]["source"]=="CurseForge" and app.updates[n][0]["version_id"]=="456"
+    app.apply_updates(n);wait_idle(app)
+    assert app.I.mods(n)==["cf-new.jar"], app.events(0)
+    assert app.mod_restore_points(n)
+    assert not app.updates[n]
+print("Locked dependency protection and CurseForge update verified")
