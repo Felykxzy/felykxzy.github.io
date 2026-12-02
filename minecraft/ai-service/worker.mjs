@@ -36,10 +36,12 @@ async function reserve(db, day, bucket, limit){
 export default {
   async fetch(request, env){
     const url=new URL(request.url);
+    const ready=env.ENABLED==="true" && !!env.OPENROUTER_API_KEY && !!env.QUOTA_SALT && !!env.DB &&
+       typeof env.MODEL==="string" && (env.MODEL==="openrouter/free" || env.MODEL.endsWith(":free"));
+    if(url.pathname==="/health" && request.method==="GET")return reply(ready?200:503,{service:"zexora-shared-ai",enabled:ready});
     if(url.pathname!=="/v1/mods" || request.method!=="POST")return reply(404,{error:"Not found"});
     // No paid model and no enabled-by-default public proxy.
-    if(env.ENABLED!=="true" || !env.OPENROUTER_API_KEY || !env.QUOTA_SALT || !env.DB ||
-       typeof env.MODEL!=="string" || !env.MODEL.endsWith(":free")) return reply(503,{error:"Shared AI unavailable"});
+    if(!ready)return reply(503,{error:"Shared AI unavailable"});
     let body;
     try{ body=await readLimited(request,8192); }catch{return reply(400,{error:"Invalid request"});}
     if(!body || typeof body.wish!=="string" || body.wish.trim().length<1 || body.wish.length>1500 ||
