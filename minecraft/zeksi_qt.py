@@ -2674,7 +2674,7 @@ class PackBrowserPage(QWidget):
             if tok != self.token:
                 return
             for it in r["items"]:
-                row = ResultRow(it, False, self.add, self.icons, T("external_catalog") if it.get("external") else T("install"))
+                row = ResultRow(it, False, self.add, self.icons, T("install"))
                 li = QListWidgetItem()
                 li.setSizeHint(QSize(100, 70))
                 self.list.addItem(li)
@@ -2692,7 +2692,7 @@ class PackBrowserPage(QWidget):
         run_async(lambda: self.win.app.modpack_search(q), ok, err)
 
     def add(self, it, b):
-        if it.get("external"):
+        if it.get("external") and not self.win.ask(T("external_install_ask"), T("install")):
             QDesktopServices.openUrl(QUrl(it["external"]))
             return
         try:
