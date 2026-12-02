@@ -98,6 +98,16 @@ def parse_wish(text):
     return genres, names
 
 
+class SecureRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() != "https":
+            raise urllib.error.URLError("Небезопасное перенаправление")
+        if urllib.parse.urlsplit(req.full_url).netloc.lower() != urllib.parse.urlsplit(newurl).netloc.lower():
+            if any(k.lower() in ("authorization", "x-api-key", "cookie") for k, _ in req.header_items()):
+                raise urllib.error.URLError("Перенаправление запроса с ключом на другой сервер")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Net:
     """Все обращения в интернет здесь (в тестах подменяется)."""
 
@@ -111,9 +121,9 @@ class Net:
         h.update(headers or {})
         for attempt in range(4):
             try:
-                resp = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60)
-                data = resp.read()
-                cl = resp.headers.get("Content-Length")
+                with urllib.request.build_opener(SecureRedirect).open(urllib.request.Request(url, headers=h), timeout=60) as resp:
+                    data = resp.read()
+                    cl = resp.headers.get("Content-Length")
                 if cl and cl.isdigit() and len(data) != int(cl):
                     raise urllib.error.URLError("скачалось %d из %d байт" % (len(data), int(cl)))
                 return data
@@ -141,11 +151,14 @@ class Net:
         return self._open(url)
 
     def post_json(self, url, body, headers=None):
+        if urllib.parse.urlsplit(url).scheme.lower() != "https":
+            raise urllib.error.URLError("Разрешены только HTTPS-адреса")
         h = {"User-Agent": UA, "Content-Type": "application/json"}
         h.update(headers or {})
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=h, method="POST")
         try:
-            return json.loads(urllib.request.urlopen(req, timeout=120).read().decode("utf-8"))
+            with urllib.request.build_opener(SecureRedirect).open(req, timeout=120) as resp:
+                return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             raise RuntimeError({401: "Ключ OpenRouter не подошёл. Проверь, что скопировал его целиком.",
                                 402: "На ключе OpenRouter нет денег. Пополни баланс или выбери модель с :free.",

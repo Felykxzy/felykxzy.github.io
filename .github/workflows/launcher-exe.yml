@@ -160,6 +160,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -la out
+          set -euo pipefail
+          cd out
+          for f in Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz; do test -s "$f"; done
+          sha256sum Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz > SHA256SUMS.txt
           gh release delete launcher --yes --cleanup-tag || true
-          gh release create launcher out/* --title "Torchlight (Windows, Mac, Linux)" --notes "Windows: скачай Torchlight-Setup.exe и запусти (без прав администратора). Mac: Torchlight-mac.zip, открывай правой кнопкой, Открыть. Linux: Torchlight-linux.tar.gz, запускай файл Torchlight внутри папки. build: ${{ github.sha }}"
+          gh release create launcher Torchlight-Setup.exe Torchlight-mac.zip Torchlight-linux.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Zexora 2.0.1 (Windows, macOS, Linux)" --notes "Стабильный патч 2.0.1. Обновлены обозначение версии, ссылки и документация; усилена защита сетевых запросов. Имена файлов сохранены для совместимости. build: $GITHUB_SHA"

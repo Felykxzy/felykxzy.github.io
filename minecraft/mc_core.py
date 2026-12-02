@@ -51,7 +51,7 @@ def java_major(path):
 
 
 LAUNCHER_NAME = "Zexora"
-LAUNCHER_VERSION = "2.0.0-rc.2"
+LAUNCHER_VERSION = "2.0.1"
 NO_WINDOW = 0x08000000
 
 
@@ -89,16 +89,21 @@ def is_prerelease():
         return False
 
 
+def preview_root():
+    home = os.path.expanduser("~")
+    if os_name() == "windows":
+        return os.path.join(os.environ.get("APPDATA", home), "Zexora-Preview")
+    if os_name() == "osx":
+        return os.path.join(home, "Library", "Application Support", "Zexora-Preview")
+    return os.path.join(home, ".zexora-preview")
+
+
 def default_root():
     if os.environ.get("ZEKSI_ROOT"):
         return os.environ["ZEKSI_ROOT"]
     home = os.path.expanduser("~")
     if is_prerelease():
-        if os_name() == "windows":
-            return os.path.join(os.environ.get("APPDATA", home), "Zexora-Preview")
-        if os_name() == "osx":
-            return os.path.join(home, "Library", "Application Support", "Zexora-Preview")
-        return os.path.join(home, ".zexora-preview")
+        return preview_root()
     if os_name() == "windows":
         base = os.environ.get("APPDATA", home)
         new, old = os.path.join(base, "Torchlight"), os.path.join(base, "ZeksiLauncher")
@@ -138,6 +143,9 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.lower().startswith("https://"):
             raise urllib.error.URLError("перенаправление на небезопасный адрес")
+        if urllib.parse.urlsplit(req.full_url).netloc.lower() != urllib.parse.urlsplit(newurl).netloc.lower():
+            if any(k.lower() in ("authorization", "x-api-key", "cookie") for k, _ in req.header_items()):
+                raise urllib.error.URLError("перенаправление запроса с учётными данными на другой сервер")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -284,7 +292,7 @@ class MicrosoftAuth:
             h["Content-Type"] = "application/x-www-form-urlencoded"
         h.update(headers or {})
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h), timeout=60) as r:
+            with urllib.request.build_opener(_HttpsOnly).open(urllib.request.Request(url, data=body, headers=h), timeout=60) as r:
                 return r.status, json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
             try:
@@ -299,7 +307,7 @@ class MicrosoftAuth:
         h = {"User-Agent": UA}
         h.update(headers or {})
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60) as r:
+            with urllib.request.build_opener(_HttpsOnly).open(urllib.request.Request(url, headers=h), timeout=60) as r:
                 return r.status, json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
             return e.code, {}
