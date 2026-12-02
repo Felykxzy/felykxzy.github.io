@@ -874,16 +874,32 @@ def clean_key(v):
     return re.sub(r"\s", "", v)
 
 
+# Set a verified public HTTPS endpoint after deploying the separate AI service.
+SHARED_AI_URL = ""
+SHARED_AI_MODE = "zexora-shared-ai"
+
+def shared_ai_endpoint():
+    url = os.environ.get("ZEXORA_AI_PROXY_URL", SHARED_AI_URL).strip()
+    parsed = urllib.parse.urlsplit(url)
+    return url if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment else ""
+
+
 def ai_pick(net, key, model, text, mc, loader, want=12):
     """Просит ИИ (OpenRouter) подобрать моды. Возвращает (строка для поиска, пояснение)."""
     sysmsg = ("Ты помощник по сборкам модов Minecraft. Игрок описывает, какую сборку хочет. Подбери до %d реально существующих модов для Minecraft %s "
               "и загрузчика %s. Называй моды точно так, как они называются на Modrinth (например: Sodium, Create, Xaero's Minimap). "
               "Не придумывай несуществующих. Ответь ТОЛЬКО JSON без пояснений и без markdown: "
               '{"mods":["название"],"genres":[ключи из списка: %s],"note":"одно короткое предложение по-русски, что получилось"}.') % (want, mc, loader, ", ".join(AI_KEYS))
-    r = net.post_json("https://openrouter.ai/api/v1/chat/completions",
-                      {"model": model, "temperature": 0.3, "max_tokens": 3000,
-                       "messages": [{"role": "system", "content": sysmsg}, {"role": "user", "content": text}]},
-                      {"Authorization": "Bearer " + key, "HTTP-Referer": "https://felykxzy.github.io/minecraft/", "X-Title": "Zeksi modpack builder"})
+    if key == SHARED_AI_MODE:
+        endpoint = shared_ai_endpoint()
+        if not endpoint:
+            raise RuntimeError("Общий ИИ-сервис пока не подключён.")
+        r = net.post_json(endpoint, {"wish":text,"minecraft":mc,"loader":loader,"want":want})
+    else:
+        r = net.post_json("https://openrouter.ai/api/v1/chat/completions",
+                          {"model": model, "temperature": 0.3, "max_tokens": 3000,
+                           "messages": [{"role": "system", "content": sysmsg}, {"role": "user", "content": text}]},
+                          {"Authorization": "Bearer " + key, "HTTP-Referer": "https://felykxzy.github.io/minecraft/", "X-Title": "Zexora modpack builder"})
     try:
         t = r["choices"][0]["message"]["content"]
         o = json.loads(re.search(r"\{.*\}", t, re.S).group(0))

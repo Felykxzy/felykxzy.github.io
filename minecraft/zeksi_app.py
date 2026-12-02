@@ -289,9 +289,9 @@ class App:
             raise C.LauncherError("Выбери версию игры.")
         if loader not in ("fabric", "quilt", "forge", "neoforge", "vanilla"):
             raise C.LauncherError("Загрузчик: fabric, quilt, forge, neoforge или без загрузчика.")
-        key = self.cfg.get("ai_key", "") if a.get("ai") else ""
+        key = (self.cfg.get("ai_key", "") or (P.SHARED_AI_MODE if P.shared_ai_endpoint() else "")) if a.get("ai") else ""
         if a.get("ai") and not key:
-            raise C.LauncherError("Для ИИ нужен ключ OpenRouter: впиши его в настройках.")
+            raise C.LauncherError("Общий ИИ-сервис пока недоступен. Можно указать собственный ключ OpenRouter в настройках.")
         size = int(a.get("size") or 0)
 
         def fn():

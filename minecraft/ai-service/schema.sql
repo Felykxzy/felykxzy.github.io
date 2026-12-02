@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS quotas (
+  day TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK(n >= 0),
+  PRIMARY KEY(day,bucket)
+);
