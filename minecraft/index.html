@@ -75,12 +75,24 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--dia);font:500 13.5px 
 .bar{height:20px;margin-top:16px;background:#10162a;border:3px solid var(--edge);box-shadow:inset 3px 3px 0 rgba(0,0,0,.5);overflow:hidden;position:relative}
 .bar i{display:block;height:100%;width:34%;background:repeating-linear-gradient(90deg,#8cf05a 0 12px,#5fc23a 12px 15px);animation:b 1.2s steps(14) infinite alternate;box-shadow:0 0 14px rgba(140,240,90,.7)}
 @keyframes b{to{margin-left:66%}}
+/* Карточки загрузок: текст и кнопки никогда не перекрываются. */
+.download-copy,.download-actions{min-width:0}
+.download-actions{display:grid;gap:12px;align-content:center;margin-top:14px}
+.download-actions .btn{width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:center;padding:12px 14px;font:700 14px/1.45 var(--body);min-height:52px;text-decoration:none}
+.download-actions .dl{margin:0}
+.platform-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;color:var(--mut);font-size:13px}
+.platform-links a,.dev-link{color:var(--dia);text-underline-offset:3px}
+.dev-link{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.release-label{display:inline-block;color:var(--mut);font-size:12px;margin:0 0 6px}
+.form-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.form-list span{padding:5px 8px;border:2px solid var(--edge);background:var(--panel2);font-size:12px;color:var(--ink)}
+@media(min-width:760px){.download-actions{margin-top:0}}
 /* планшеты и большие экраны: две колонки, крупнее шапка и кнопки */
 @media(min-width:760px){
 .wrap{max-width:1120px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px;align-items:start}
 .wrap>*{grid-column:1/-1}
 .wrap>.card{margin:22px 0 0;grid-column:auto}
-.wrap>.card.cube{grid-column:1/-1;display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap}.wrap>.card.cube h2{flex:1 1 100%;margin-bottom:0}.wrap>.card.cube .hint{flex:1 1 360px;margin:0}.wrap>.card.cube .btn{flex:0 0 280px}
+.wrap>.card.cube{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,310px);align-items:center;gap:16px 26px}.wrap>.card.cube h2{margin-bottom:10px}.wrap>.card.cube .hint{margin-bottom:10px}
 .wrap>.card.ai{grid-column:1;grid-row:span 2}
 .hero{padding-bottom:96px}
 .hero::before{width:46px;height:46px;right:6%;top:30px}
@@ -132,8 +144,32 @@ dialog::backdrop{background:rgba(3,5,12,.75);backdrop-filter:blur(3px)}
 <p class="sub">Выбери, что хочешь в игре, и получи готовую сборку для Prism Launcher. Моды на твоё устройство не качаются, файл только ссылается на них.</p></div>
 
 <a class="tip" href="addons/"><b>Телефон с обычным Minecraft (Bedrock)?</b><br><span style="color:var(--mut);font-size:13px">Тут нужны аддоны, а не моды. Открыть страницу аддонов ›</span></a>
-<div class="card cube"><h2><span class="n">▶</span>Torchlight: свой лаунчер</h2><p class="hint">Настоящее приложение, как Prism: своё окно, настройки, три языка. Само скачивает игру и Java, ставит Fabric, Quilt, Forge и NeoForge, ищет моды, шейдеры и ресурспаки, собирает сборки по описанию, открывает сборки из Prism, CurseForge и Modrinth, показывает серверы и сразу заходит на них. Сам подсказывает, почему вылетела игра, и обновляется.</p><a class="btn go dl" href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-Setup.exe">Скачать для Windows (.exe)</a><p class="hint" style="margin-top:10px">Другие системы: <a href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-mac.zip">Mac</a> · <a href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-linux.tar.gz">Linux</a></p></div>
-<div class="card cube"><h2><span class="n">★</span>Мод Cube Form</h2><p class="hint">Сам превращает тебя: в воде в лодку, на ходу остаёшься игроком, стоишь на месте и становишься блоком. Нужны Minecraft 1.21.1, Fabric и Fabric API. На телефоне работает в Java-версии (Pojav, Zalith). Команда /cube включает и выключает.</p><a class="btn go dl" href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/latest/cube-form-1.0.0.jar">Скачать мод (.jar)</a></div>
+<section class="card cube">
+<div class="download-copy">
+<h2><span class="n">▶</span>Zexora — свой лаунчер</h2>
+<p class="release-label">Ранее Torchlight</p>
+<p class="hint">Minecraft-лаунчер для Windows, macOS и Linux. Устанавливает игру, Java и загрузчики Fabric, Quilt, Forge и NeoForge, помогает собирать модпаки, импортировать сборки из Prism, Modrinth и CurseForge и находить причины ошибок запуска.</p>
+<p class="hint">Версия Zexora 2.0 пока проходит тестирование в DEV-ветке.</p>
+</div>
+<div class="download-actions">
+<a class="btn go dl" href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-Setup.exe">Скачать для Windows (.exe)</a>
+<div class="platform-links"><span>Стабильная версия:</span><a href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-mac.zip">macOS</a><a href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/launcher/Torchlight-linux.tar.gz">Linux</a></div>
+<a class="dev-link" href="https://github.com/Felykxzy/felykxzy.github.io/tree/torchlight-dev/minecraft">Разработка Zexora 2.0 на GitHub ›</a>
+</div>
+</section>
+<section class="card cube">
+<div class="download-copy">
+<h2><span class="n">★</span>Cube Form</h2>
+<p class="hint">Визуальный мод для Minecraft 1.21.1. В новой тестовой версии игрок состоит из маленьких объёмных кубиков, которые плавно перестраиваются в разные формы.</p>
+<div class="form-list" aria-label="Формы игрока"><span>Движение → игрок</span><span>Остановка → блок</span><span>Вода → лодка</span></div>
+<p class="hint" style="margin-top:12px">Java 21 · Fabric · Fabric API. Клавиша V или команда /cube включает и выключает эффект. Превращения визуальные, физика не меняется.</p>
+</div>
+<div class="download-actions">
+<a class="btn go dl" href="https://github.com/Felykxzy/felykxzy.github.io/releases/download/latest/cube-form-1.0.0.jar">Скачать Cube Form 1.0 (.jar)</a>
+<a class="dev-link" href="https://github.com/Felykxzy/felykxzy.github.io/actions/runs/46836897410">Cube Form 2.0-dev — тестовая сборка ›</a>
+<p class="hint">В разделе Artifacts можно скачать ZIP с JAR-файлом тестовой версии (нужен вход в GitHub).</p>
+</div>
+</section>
 <div class="card ai" id="aiCard"><h2><span class="n">✦</span>Опиши сборку словами</h2><p class="hint">Напиши своими словами, что хочешь. ИИ подберёт моды, и сборка сразу соберётся. Нужен твой ключ OpenRouter: он хранится только у тебя и отправляется только на openrouter.ai.</p>
 <textarea id="aiText" rows="3" placeholder="Например: хочу выживание с магией и красивыми шейдерами, чтобы не лагало на слабом телефоне"></textarea>
 <details id="aiSet" open><summary>Ключ и модель</summary>
