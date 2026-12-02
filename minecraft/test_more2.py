@@ -390,3 +390,34 @@ with tempfile.TemporaryDirectory() as td:
     with patch.object(L,"get_json",return_value={L.java_platform():{"runtime-a":[{"version":{"name":"21.0.5"}}]}}):
         assert L.java_catalog()==[{"component":"runtime-a","version":"21.0.5","major":21}]
 print("Java discovery and catalog verified")
+
+# Restore worlds without losing newer saves, reject traversal before moving anything.
+with tempfile.TemporaryDirectory() as td:
+    app = Z.App(root=td)
+    n = app.I.create("Restore","1.21.1","fabric")
+    saves = os.path.join(app.I.game_dir(n),"saves")
+    os.makedirs(os.path.join(saves,"World"))
+    level = os.path.join(saves,"World","level.dat")
+    with open(level,"wb") as f:
+        f.write(b"old")
+    app.backup(n)
+    wait_idle(app)
+    backup = app.instance(n)["backups"][0]
+    with open(level,"wb") as f:
+        f.write(b"new")
+    app.restore_worlds(n,backup)
+    wait_idle(app)
+    with open(level,"rb") as f:
+        assert f.read()==b"old"
+    bdir = os.path.join(app.I.path(n),"backups")
+    old = next(d for d in os.listdir(bdir) if d.startswith("before-restore-"))
+    with open(os.path.join(bdir,old,"saves","World","level.dat"),"rb") as f:
+        assert f.read()==b"new"
+    with zipfile.ZipFile(os.path.join(bdir,"evil.zip"),"w") as z:
+        z.writestr("../escape.txt","bad")
+    app.restore_worlds(n,"evil.zip")
+    wait_idle(app)
+    assert app.events(0)["tasks"][0]["status"]=="failed"
+    with open(level,"rb") as f:
+        assert f.read()==b"old"
+print("Transactional world restore verified")

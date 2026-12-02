@@ -823,6 +823,7 @@ class App:
         path = os.path.join(bdir, "миры-%s.zip" % time.strftime("%Y-%m-%d_%H-%M-%S"))
 
         def fn():
+            self._ensure_mutable(name)
             with zipfile.ZipFile(path + ".part", "w", zipfile.ZIP_DEFLATED) as z:
                 for r, _, fs in os.walk(saves):
                     for f in fs:
@@ -831,6 +832,62 @@ class App:
             os.replace(path + ".part", path)
             return os.path.basename(path)
         return self.job("Копия миров", fn, lambda n: "Копия миров сохранена: %s" % n)
+
+    def restore_worlds(self, name, filename):
+        """Restore an archive into staging, preserve the existing saves directory."""
+        self.meta(name)
+        self._ensure_mutable(name)
+        if not isinstance(filename, str) or not filename.lower().endswith(".zip") or os.path.basename(filename) != filename or chr(92) in filename:
+            raise C.LauncherError("Некорректное имя резервной копии.")
+        bdir = os.path.join(self.I.path(name), "backups")
+        archive = K.safe_path(bdir, filename)
+        if not os.path.isfile(archive):
+            raise C.LauncherError("Резервная копия не найдена.")
+        def fn():
+            import tempfile
+            import stat
+            self._ensure_mutable(name)
+            gd = self.I.game_dir(name)
+            saves = os.path.join(gd, "saves")
+            with tempfile.TemporaryDirectory(prefix=".restore-", dir=gd) as stage:
+                target = os.path.join(stage, "saves")
+                os.makedirs(target)
+                with zipfile.ZipFile(archive) as z:
+                    seen = set()
+                    for info in z.infolist():
+                        if info.is_dir():
+                            continue
+                        if stat.S_ISLNK(info.external_attr >> 16):
+                            raise C.LauncherError("Архив содержит символическую ссылку.")
+                        out = K.safe_path(target, info.filename)
+                        key = os.path.normcase(out)
+                        if key in seen:
+                            raise C.LauncherError("Повторяющийся файл в архиве.")
+                        seen.add(key)
+                        os.makedirs(os.path.dirname(out), exist_ok=True)
+                        with z.open(info) as src, open(out, "xb") as dest:
+                            shutil.copyfileobj(src, dest, length=1024*1024)
+                    if not seen:
+                        raise C.LauncherError("Резервная копия пуста.")
+                rollback = None
+                if os.path.exists(saves):
+                    rollback = tempfile.mkdtemp(prefix="before-restore-", dir=bdir)
+                    os.replace(saves, os.path.join(rollback, "saves"))
+                try:
+                    os.replace(target, saves)
+                except Exception:
+                    if rollback:
+                        os.replace(os.path.join(rollback, "saves"), saves)
+                        os.rmdir(rollback)
+                    raise
+                if rollback:
+                    self.log("Предыдущие миры сохранены: " + rollback)
+            return filename
+        return self.job("Восстанавливаю миры", fn, lambda n: "Миры восстановлены: " + n)
+
+    def java_install(self, component):
+        return self.job("Устанавливаю Java", lambda: self.L.install_java_component(component),
+                        lambda p: "Java проверена: " + p)
 
     # ---- импорт и экспорт
     def import_pack(self, path):

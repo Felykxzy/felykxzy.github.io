@@ -1013,6 +1013,7 @@ class InstancePage(QWidget):
         l3.setContentsMargins(0, 4, 0, 0)
         r3 = QHBoxLayout()
         r3.addWidget(btn(T("backup_now"), "primary", self.backup))
+        r3.addWidget(btn(T("restore_worlds"), "", self.restore_worlds))
         r3.addWidget(btn(T("open_backups"), "", lambda: self.win.guard(lambda: self.win.app.open_folder(self.name, "backups"))))
         r3.addStretch(1)
         l3.addLayout(r3)
@@ -1380,6 +1381,14 @@ class InstancePage(QWidget):
     def backup(self):
         self.win.guard(lambda: self.win.app.backup(self.name))
 
+    def restore_worlds(self):
+        item = self.backups.currentItem()
+        if not item or not item.text().lower().endswith(".zip"):
+            self.win.toast(T("pick_backup"), "err")
+            return
+        if self.win.ask(T("restore_confirm"), T("restore_worlds")):
+            self.win.guard(lambda: self.win.app.restore_worlds(self.name, item.text()))
+
     def save_settings(self):
         if self.win.guard(lambda: self.win.app.rename_mem({"name": self.name, "mem": self.mem.value(), "jvm_args": self.jvm.text(), "java_path": self.instance_java.text()})) is not None:
             self.win.toast(T("saved"), "ok")
@@ -1726,6 +1735,11 @@ class SettingsDialog(QDialog):
         self.jvm.setPlaceholderText("-XX:+UseG1GC -Dfile.encoding=UTF-8")
         f.addRow("", self.java_auto)
         f.addRow(T("java_path"), row)
+        jrow = QHBoxLayout()
+        jrow.addWidget(btn(T("java_detect"), "", self.detect_java))
+        jrow.addWidget(btn(T("java_test"), "", self.test_java))
+        jrow.addWidget(btn(T("java_install"), "", self.install_java))
+        f.addRow("", jrow)
         f.addRow(T("memory_default"), self.mem)
         f.addRow(T("jvm_args"), self.jvm)
         f.addRow("", lab(T("java_hint"), "muted", True))
@@ -1740,6 +1754,39 @@ class SettingsDialog(QDialog):
         p, _ = QFileDialog.getOpenFileName(self, T("java_path"), "", "Java (java.exe javaw.exe java);;*")
         if p:
             self.java_path.setText(p)
+
+    def detect_java(self):
+        def ready(items):
+            valid = [j for j in items if j["major"] is not None]
+            if not valid:
+                self.win.toast(T("java_none"), "err")
+                return
+            labels = ["Java %d · %s" % (j["major"], j["path"]) for j in valid]
+            selected, ok = QInputDialog.getItem(self, T("java_detect"), T("java_path"), labels, 0, False)
+            if ok:
+                self.java_auto.setChecked(False)
+                self.java_path.setText(valid[labels.index(selected)]["path"])
+        run_async(self.win.app.L.java_inventory, ready, lambda e: self.win.toast(str(e), "err"))
+
+    def test_java(self):
+        path = self.java_path.text().strip()
+        if not path:
+            self.win.toast(T("java_none"), "err")
+            return
+        def ready(major):
+            self.win.toast(T("java_test_ok", major) if major else T("java_test_bad"), "ok" if major else "err")
+        run_async(lambda: C.java_major(path), ready, lambda e: self.win.toast(str(e), "err"))
+
+    def install_java(self):
+        def ready(items):
+            if not items:
+                self.win.toast(T("java_none"), "err")
+                return
+            labels = ["Java %s · %s" % (j["version"], j["component"]) for j in items]
+            selected, ok = QInputDialog.getItem(self, T("java_install"), T("java_path"), labels, 0, False)
+            if ok:
+                self.win.guard(lambda: self.win.app.java_install(items[labels.index(selected)]["component"]))
+        run_async(self.win.app.L.java_catalog, ready, lambda e: self.win.toast(str(e), "err"))
 
     def p_minecraft(self):
         w, f = self.form()
@@ -2814,7 +2861,7 @@ class MainWindow(QMainWindow):
         if not info:
             return
         if not info.get("auto"):
-            QDesktopServices.openUrl(QUrl(UPD.PAGE))
+            QDesktopServices.openUrl(QUrl(info.get("page") or UPD.PAGE))
             return
         if not self.ask(T("update_ask"), T("update_install")):
             return
@@ -2832,7 +2879,11 @@ class MainWindow(QMainWindow):
                 self.upd_b2.setEnabled(True)
                 self.toast("Обновление скачано, но есть активные задачи. Повтори после завершения.", "err")
                 return
-            UPD.run_installer(path)
+            try:
+                UPD.run_installer(path)
+            except Exception as e:
+                err(e)
+                return
             hard_exit(0)
 
         def err(e):
