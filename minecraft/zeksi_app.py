@@ -93,14 +93,15 @@ class App:
     # ---- задачи
     @staticmethod
     def _task_view(t):
-        return {k: t[k] for k in ("id", "label", "status", "progress", "error")}
+        return {k: t[k] for k in ("id", "label", "status", "progress", "error", "cancellable")}
 
-    def job(self, label, fn, ok_text=None, independent=False):
+    def job(self, label, fn, ok_text=None, independent=False, cancellable=False):
         """Independent staging imports can overlap; shared-engine jobs are exclusive."""
         with self.lock:
             self._job_seq += 1
             task = {"id": self._job_seq, "label": label, "fn": fn, "ok": ok_text,
                     "independent": independent, "status": "queued",
+                    "cancellable": cancellable and not independent, "cancel_event": threading.Event(),
                     "progress": {"done": 0, "total": 0, "label": label}, "error": ""}
             self._pending.append(task)
             self._dispatch_jobs()
@@ -130,6 +131,8 @@ class App:
 
     def _run_job(self, task):
         self._job_local.id = task["id"]
+        if task["cancellable"]:
+            self.L.cancel_event = task["cancel_event"]
         try:
             result = task["fn"]()
             if task["ok"]:
@@ -137,10 +140,15 @@ class App:
                 if msg:
                     self.log(msg, "ok")
             task["status"] = "done"
+        except C.DownloadCancelled as e:
+            task["status"], task["error"] = "cancelled", str(e)
+            self.log(str(e))
         except Exception as e:
             task["status"], task["error"] = "failed", str(e)
             self.log(str(e), "err")
         finally:
+            if task["cancellable"]:
+                self.L.cancel_event = None
             with self.lock:
                 self._active.pop(task["id"], None)
                 self._history.insert(0, self._task_view(task))
@@ -158,6 +166,11 @@ class App:
                     del self._history[25:]
                     self._dispatch_jobs()
                     return {"ok": True}
+            active = self._active.get(task_id)
+            if active and active["cancellable"]:
+                active["cancel_event"].set()
+                active["status"] = "cancelling"
+                return {"ok": True}
         raise C.LauncherError("Задача уже запущена или завершена.")
 
     def _ensure_mutable(self, name):
@@ -317,7 +330,7 @@ class App:
             self.I.update(name, last_played=int(t0))
             threading.Thread(target=self._watch, args=(name, proc, t0), daemon=True).start()
             return name
-        return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n)
+        return self.job("Готовлю игру", fn, lambda n: "Игра «%s» запускается. Окно появится через несколько секунд." % n, cancellable=True)
 
     def _watch(self, name, proc, t0):
         """Ждём конец игры: считаем время и разбираем вылет."""
@@ -887,7 +900,7 @@ class App:
 
     def java_install(self, component):
         return self.job("Устанавливаю Java", lambda: self.L.install_java_component(component),
-                        lambda p: "Java проверена: " + p)
+                        lambda p: "Java проверена: " + p, cancellable=True)
 
     # ---- импорт и экспорт
     def import_pack(self, path):
@@ -1028,6 +1041,8 @@ class App:
                     acc = au.wait(dev)
                     self.A.add(acc)
                     self.log("Вошёл как %s" % acc["name"], "ok")
+                    if self.A.session_only:
+                        self.log("Системное хранилище недоступно: вход Microsoft сохранён только до закрытия лаунчера.")
                 except C.LauncherError as e:
                     self.log(str(e), "err")
                 self.touch()

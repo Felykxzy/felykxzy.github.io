@@ -2925,7 +2925,7 @@ class MainWindow(QMainWindow):
                     bar.setValue(0)
                 table.setCellWidget(row, 2, bar)
                 cancel = btn(T("cancel"), "", lambda tid=t["id"]: self.guard(lambda: self.app.cancel_queued(tid)))
-                cancel.setEnabled(t["status"] == "queued")
+                cancel.setEnabled(t["status"] == "queued" or (t["status"] == "running" and t.get("cancellable")))
                 table.setCellWidget(row, 3, cancel)
         timer = QTimer(d)
         timer.setInterval(700)

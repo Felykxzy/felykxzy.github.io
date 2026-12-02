@@ -58,6 +58,10 @@ class LauncherError(Exception):
     """Ошибка, которую можно показать человеку как есть."""
 
 
+class DownloadCancelled(LauncherError):
+    pass
+
+
 # ---------------------------------------------------------------- система
 def os_name():
     if sys.platform.startswith("win"):
@@ -334,22 +338,75 @@ class MicrosoftAuth:
                 "refresh": tok.get("refresh_token", ""), "expires": int(time.time()) + int(m.get("expires_in", 86000)) - 300}
 
 
+def system_vault():
+    """Use known OS credential stores, not third-party plaintext backends."""
+    try:
+        import keyring
+        backend = keyring.get_keyring()
+        if backend.__class__.__module__.startswith(("keyring.backends.Windows", "keyring.backends.macOS", "keyring.backends.SecretService", "keyring.backends.kwallet", "keyring.backends.libsecret")):
+            return backend
+    except Exception:
+        pass
+    return None
+
+
 class Accounts:
-    def __init__(self, root):
+    def __init__(self, root, vault=None):
         self.path = os.path.join(root, "accounts.json")
+        self.service = "Zexora:" + hashlib.sha256(os.path.normcase(os.path.realpath(root)).encode("utf-8")).hexdigest()
+        self.vault = system_vault() if vault is None else vault
+        self.session_only = False
         self.data = {"selected": 0, "accounts": []}
         try:
             with io.open(self.path, encoding="utf-8") as f:
-                self.data = json.load(f)
-        except Exception:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("accounts"), list):
+                self.data = data
+        except (OSError, ValueError):
             pass
+        legacy = False
+        for acc in self.list:
+            if acc.get("type") != "microsoft":
+                continue
+            if acc.get("token") or acc.get("refresh"):
+                legacy = True
+                continue
+            try:
+                stored = self.vault.get_password(self.service, acc["uuid"]) if self.vault else None
+                private = json.loads(stored) if stored else {}
+                acc.update({k: private[k] for k in ("token", "refresh", "expires") if k in private})
+            except Exception:
+                pass
+        if legacy:
+            self.save()
 
     def save(self):
+        import tempfile
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = self.path + ".part"
-        with io.open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+        disk = {"selected": self.data.get("selected", 0), "accounts": []}
+        self.session_only = False
+        for acc in self.list:
+            copy = dict(acc)
+            if acc.get("type") == "microsoft":
+                private = {k: copy.pop(k) for k in ("token", "refresh", "expires") if k in copy}
+                if private.get("token") or private.get("refresh"):
+                    try:
+                        if not self.vault:
+                            raise RuntimeError("No OS credential store")
+                        self.vault.set_password(self.service, acc["uuid"], json.dumps(private))
+                    except Exception:
+                        self.session_only = True
+            disk["accounts"].append(copy)
+        fd, tmp = tempfile.mkstemp(prefix=".accounts-", dir=os.path.dirname(self.path))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(disk, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
     @property
     def list(self):
@@ -357,7 +414,7 @@ class Accounts:
 
     def add(self, acc):
         for i, a in enumerate(self.list):
-            if a["type"] == acc["type"] and a["name"].lower() == acc["name"].lower():
+            if a["type"] == acc["type"] and (a.get("uuid") == acc.get("uuid") if acc["type"] == "microsoft" else a["name"].lower() == acc["name"].lower()):
                 self.list[i] = acc
                 self.data["selected"] = i
                 self.save()
@@ -377,6 +434,12 @@ class Accounts:
 
     def remove(self, i):
         if 0 <= i < len(self.list):
+            acc = self.list[i]
+            if self.vault and acc.get("type") == "microsoft":
+                try:
+                    self.vault.delete_password(self.service, acc["uuid"])
+                except Exception:
+                    pass
             del self.list[i]
             self.data["selected"] = 0
             self.save()
@@ -391,6 +454,7 @@ class Launcher:
         self.progress = progress or (lambda done, total, label: None)
         self.workers = workers
         self.retry_wait = retry_wait
+        self.cancel_event = None
         self.lib_dir = os.path.join(self.root, "libraries")
         self.assets_dir = os.path.join(self.root, "assets")
         self.versions_dir = os.path.join(self.root, "versions")
@@ -399,12 +463,21 @@ class Launcher:
         for d in (self.lib_dir, self.assets_dir, self.versions_dir, self.runtime_dir, self.inst_dir):
             os.makedirs(d, exist_ok=True)
 
+    def check_cancel(self):
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise DownloadCancelled("Загрузка отменена. Готовые файлы сохранены.")
+
     # ---- скачивание
     def get(self, url):
         last = None
         for i in range(3):
+            self.check_cancel()
             try:
-                return self.fetch(url)
+                data = self.fetch(url)
+                self.check_cancel()
+                return data
+            except DownloadCancelled:
+                raise
             except Exception as e:
                 last = e
                 if i < 2:
@@ -432,6 +505,7 @@ class Launcher:
 
     def download(self, url, path, sha1=None, size=None):
         """Скачивает файл с проверкой. Целый файл не трогает. True если скачивали."""
+        self.check_cancel()
         if self._ok(path, sha1, size):
             return False
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -476,6 +550,7 @@ class Launcher:
         self.progress(0, total, label)
         with concurrent.futures.ThreadPoolExecutor(self.workers) as ex:
             list(ex.map(one, tasks))
+        self.check_cancel()
         if errors:
             raise LauncherError("%s: не скачалось %d файлов. Первая ошибка: %s" % (label, len(errors), errors[0]))
 
@@ -850,6 +925,8 @@ class Launcher:
                     p = os.path.join(base, *cand.split("/"))
                     if os.path.isfile(p):
                         return p
+        except DownloadCancelled:
+            raise
         except Exception as e:
             self.log("Java от Mojang не скачалась (%s), пробую ту, что в системе" % e)
         required = int(jv.get("majorVersion") or 8)
@@ -976,6 +1053,7 @@ class Launcher:
         kw = {"cwd": game_dir, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "close_fds": True}
         if os_name() == "windows":
             kw["creationflags"] = NO_WINDOW
+        self.check_cancel()
         proc = (popen or subprocess.Popen)(cmd, **kw)
         if on_line is not None and proc.stdout is not None:
             def pump():

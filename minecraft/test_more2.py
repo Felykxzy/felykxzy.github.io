@@ -421,3 +421,43 @@ with tempfile.TemporaryDirectory() as td:
     with open(level,"rb") as f:
         assert f.read()==b"old"
 print("Transactional world restore verified")
+
+# Tokens never enter the JSON file; OS vault persistence is mock-tested.
+class MemoryVault:
+    def __init__(self):
+        self.values = {}
+    def set_password(self,s,k,v): self.values[s,k]=v
+    def get_password(self,s,k): return self.values.get((s,k))
+    def delete_password(self,s,k): self.values.pop((s,k),None)
+
+with tempfile.TemporaryDirectory() as td:
+    vault=MemoryVault()
+    acc={"type":"microsoft","name":"Test","uuid":"test-id","token":"secret-token","refresh":"secret-refresh","expires":123}
+    A=C.Accounts(td,vault=vault)
+    A.add(acc)
+    with open(A.path,encoding="utf-8") as f:
+        assert "secret-" not in f.read()
+    assert C.Accounts(td,vault=vault).current()["refresh"]=="secret-refresh"
+    A.remove(0)
+    assert not vault.values
+    with patch("mc_core.system_vault",return_value=None):
+        A=C.Accounts(td)
+        A.add(acc)
+        assert A.session_only and A.current()["token"]=="secret-token"
+        assert not C.Accounts(td).current().get("token")
+print("Credential vault and session-only fallback verified")
+
+with tempfile.TemporaryDirectory() as td:
+    app=Z.App(root=td)
+    started=threading.Event()
+    def load_until_cancelled():
+        started.set()
+        assert app.L.cancel_event.wait(3)
+        app.L.check_cancel()
+    tid=app.job("download",load_until_cancelled,cancellable=True)["task_id"]
+    assert started.wait(3)
+    app.cancel_queued(tid)
+    wait_idle(app)
+    assert app.events(0)["tasks"][0]["status"]=="cancelled"
+    assert app.L.cancel_event is None
+print("Cooperative cancellation verified")
