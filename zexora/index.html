@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Zexora Launcher для Minecraft Java Edition. Сборки с модами, резервные копии и диагностика журналов. Скачать для Windows, Linux и macOS.">
+  <title>Zexora Launcher — скачать</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&amp;family=Unbounded:wght@500;700&amp;display=swap">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./copy-commands.js"></script>
+</head>
+<body>
+<div style="background:#0b0e13;color:#e9eff6;font-family:Onest,system-ui,sans-serif;font-size:17px;line-height:1.55;overflow:hidden">
+
+<!-- nav -->
+<header class="zx-nav" style="max-width:1160px;margin:0 auto;padding:24px 32px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;justify-content:space-between;box-sizing:border-box">
+<div style="display:flex;align-items:center;gap:10px;font-family:Unbounded,sans-serif;font-weight:700;font-size:19px">
+<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="#e09a26" stroke-width="1.8"></circle><path d="M5 16c3 2 10 0 15-4M7 6a8 8 0 0 1 9-1" fill="none" stroke="#ffb020" stroke-width="1.6" stroke-linecap="round"></path><circle cx="20" cy="4" r="1.4" fill="#e09a26"></circle></svg>
+Zexora</div>
+<nav aria-label="Разделы сайта" style="display:flex;flex-wrap:wrap;gap:8px 24px;font-size:16px">
+<a href="#download" style="color:#e9eff6;text-decoration:none;min-height:44px;display:inline-flex;align-items:center">Скачать</a>
+<a href="#screens" style="color:#e9eff6;text-decoration:none;min-height:44px;display:inline-flex;align-items:center">Скриншоты</a>
+<a href="#features" style="color:#e9eff6;text-decoration:none;min-height:44px;display:inline-flex;align-items:center">Что умеет</a>
+
+</nav>
+</header>
+
+<main>
+<!-- hero -->
+<section class="zx-hero" aria-labelledby="zx-title" style="max-width:1160px;margin:0 auto;padding:24px 32px 64px;display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;box-sizing:border-box">
+<div class="zx-hero-text" style="flex:1 1 440px;min-width:0">
+<h1 id="zx-title" style="margin:0 0 20px;font-family:Unbounded,sans-serif;font-weight:700;font-size:clamp(28px,4.15vw,52px);line-height:1.13;text-wrap:balance">Лаунчер Minecraft для сборок с модами</h1>
+<p style="margin:0 0 32px;max-width:500px;color:#a9b6c6">Создавай сборки для Fabric, Forge, NeoForge и Quilt, сохраняй резервные копии и разбирай ошибки запуска с Zexora Doctor.</p>
+<div style="display:flex;flex-wrap:wrap;gap:12px">
+<a class="zx-btn" href="#download" style="display:inline-flex;align-items:center;min-height:52px;padding:0 30px;background:#ffb020;color:#2b1a00;font-weight:700;text-decoration:none;border-radius:10px">Скачать 3.1.0</a>
+<a class="zx-btn" href="https://github.com/Felykxzy/ZexoraLauncher" style="display:inline-flex;align-items:center;min-height:52px;padding:0 24px;border:1px solid #2a3647;color:#e9eff6;font-weight:600;text-decoration:none;border-radius:10px">Исходный код</a>
+</div>
+</div>
+
+<!-- planet + launcher window -->
+<div style="flex:1 1 460px;min-width:0;position:relative;aspect-ratio:1/0.92;max-width:600px;width:100%;margin:0 auto">
+<svg viewBox="0 0 600 560" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true">
+<defs>
+<radialGradient id="aura"><stop offset="0.5" stop-color="#ffb020" stop-opacity="0"></stop><stop offset="0.7" stop-color="#ffb020" stop-opacity=".16"></stop><stop offset="1" stop-color="#e0860a" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="ring" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#a65f12" stop-opacity=".2"></stop><stop offset=".5" stop-color="#ffb020" stop-opacity=".7"></stop><stop offset=".8" stop-color="#ffd27a" stop-opacity=".95"></stop><stop offset="1" stop-color="#e0860a" stop-opacity=".3"></stop></linearGradient>
+<linearGradient id="pl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c88a27" stop-opacity=".12"></stop><stop offset="1" stop-color="#e0860a" stop-opacity=".3"></stop></linearGradient>
+</defs>
+<g fill="#ffb020">
+<circle class="zx-star" cx="60" cy="70" r="2"></circle><circle class="zx-star" cx="540" cy="110" r="2.2"></circle><circle class="zx-star" cx="90" cy="470" r="1.6"></circle><circle class="zx-star" cx="520" cy="500" r="2"></circle><circle class="zx-star" cx="300" cy="24" r="1.6"></circle><circle class="zx-star" cx="570" cy="300" r="1.6"></circle><circle class="zx-star" cx="24" cy="280" r="1.8"></circle>
+</g>
+<g class="zx-planet">
+<circle cx="300" cy="300" r="270" fill="url(#aura)"></circle>
+<g class="zx-ring-b"><circle cx="300" cy="300" r="236" fill="none" stroke="#ffb020" stroke-opacity=".2" stroke-width="1.2" stroke-dasharray="2 12"></circle></g>
+<g class="zx-ring-a"><circle cx="300" cy="300" r="204" fill="none" stroke="#ffb020" stroke-opacity=".18" stroke-width="1.2"></circle>
+<path d="M120 380 C200 330 260 310 300 300" fill="none" stroke="#ffb020" stroke-opacity=".3" stroke-width="1.6"></path></g>
+<circle cx="300" cy="300" r="170" fill="url(#pl)" stroke="url(#ring)" stroke-width="3"></circle>
+<path d="M170 205 A170 170 0 0 1 410 160" fill="none" stroke="#ffd27a" stroke-opacity=".8" stroke-width="4" stroke-linecap="round"></path>
+<g class="zx-orbit"><circle cx="300" cy="96" r="5" fill="#ffd27a"></circle></g>
+</g>
+</svg>
+<!-- launcher window over planet -->
+<a class="zx-hero-preview" href="#screens" aria-label="Посмотреть скриншоты Zexora">
+  <img src="./assets/fb9e78a7da4ef147905c46ce26db9fde.png" alt="Окно библиотеки Zexora 3.1.0" width="1264" height="745" fetchpriority="high">
+</a>
+</div>
+</section>
+
+<!-- screenshots -->
+<div id="screens" class="zx-section" style="max-width:1160px;margin:0 auto;padding:16px 32px 72px;box-sizing:border-box">
+<h2 style="margin:0 0 8px;font-family:Unbounded,sans-serif;font-weight:700;font-size:30px;text-wrap:balance">Как он выглядит внутри</h2>
+<p style="margin:0 0 28px;color:#a9b6c6;max-width:640px">Zexora 3.1.0 на Linux. Нажми на снимок, чтобы открыть его в полном размере.</p>
+<figure style="margin:0 0 28px"><a class="zx-full-shot" href="./assets/fb9e78a7da4ef147905c46ce26db9fde.png"><img loading="lazy" decoding="async" class="zx-shot" src="./assets/fb9e78a7da4ef147905c46ce26db9fde.png" alt="Главное окно Zexora: библиотека сборок на фоне планеты" width="1264" height="745"></a><figcaption style="margin-top:10px;font-size:15px;color:#a9b6c6">Библиотека сборок. Действия с выбранной сборкой доступны справа.</figcaption></figure>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px">
+<figure style="margin:0;min-width:0"><a class="zx-full-shot" href="./assets/7fe0d7ace1accce5819cb605d747238b.png"><img loading="lazy" decoding="async" class="zx-shot" src="./assets/7fe0d7ace1accce5819cb605d747238b.png" alt="Окно сборки: список версий, моды, миры, серверы" width="1124" height="784"></a><figcaption style="margin-top:10px;font-size:15px;color:#a9b6c6">Окно сборки с версией Minecraft, загрузчиком, модами, мирами и серверами.</figcaption></figure>
+<figure style="margin:0;min-width:0"><a class="zx-full-shot" href="./assets/bafe6df0df53157a26e6f2e7b90f9650.png"><img loading="lazy" decoding="async" class="zx-shot" src="./assets/bafe6df0df53157a26e6f2e7b90f9650.png" alt="Меню Справка: резервные копии Zexora" width="1264" height="745"></a><figcaption style="margin-top:10px;font-size:15px;color:#a9b6c6">Резервные копии. «Восстановить как новую сборку» создаёт отдельный экземпляр с сохранённым миром.</figcaption></figure>
+<figure style="margin:0;min-width:0"><div style="background:#0b0e13;border:1px solid #222c39;border-radius:10px;padding:16px"><a class="zx-full-shot" href="./assets/e8ab8b14ff7996f8498d216c752a0b65.png"><img loading="lazy" decoding="async" src="./assets/e8ab8b14ff7996f8498d216c752a0b65.png" alt="Окно Zexora Doctor" width="629" height="180" style="display:block;width:100%;height:auto;border-radius:6px"></a></div><figcaption style="margin-top:10px;font-size:15px;color:#a9b6c6">Zexora Doctor анализирует выбранный журнал Minecraft на компьютере и подсказывает, что проверить.</figcaption></figure>
+<figure style="margin:0;min-width:0"><div style="background:#0b0e13;border:1px solid #222c39;border-radius:10px;padding:16px"><a class="zx-full-shot" href="./assets/96618235594fd50e570f82affdf72276.png"><img loading="lazy" decoding="async" src="./assets/96618235594fd50e570f82affdf72276.png" alt="Окно AI Builder с описанием сборки" width="660" height="364" style="display:block;width:100%;height:auto;border-radius:6px"></a></div><figcaption style="margin-top:10px;font-size:15px;color:#a9b6c6">AI Builder подбирает моды по описанию. В 3.1.0 ему нужен Python 3. В облачном режиме Zexora отправляет описание, версию Minecraft и загрузчик в OpenRouter.</figcaption></figure>
+</div>
+</div>
+
+<!-- download -->
+<div id="download" style="background:#0e1218;border-top:1px solid #222c39;border-bottom:1px solid #222c39">
+<div class="zx-section" style="max-width:1160px;margin:0 auto;padding:56px 32px;box-sizing:border-box">
+<h2 style="margin:0 0 8px;font-family:Unbounded,sans-serif;font-weight:700;font-size:30px;text-wrap:balance">Скачать Zexora 3.1.0</h2>
+<p style="margin:0 0 32px;color:#a9b6c6">Стабильная версия. Файлы лежат на GitHub в разделе Releases.</p>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px">
+<div class="zx-card" style="background:#121821;border:1px solid #222c39;border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:10px">
+<div style="font-family:Unbounded,sans-serif;font-weight:700;font-size:20px">Windows</div>
+<div style="color:#a9b6c6;font-size:15px">Для Windows x64.</div>
+<a class="zx-btn" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-Windows-x64-Setup.exe" style="margin-top:8px;display:flex;align-items:center;justify-content:center;min-height:48px;background:#ffb020;color:#2b1a00;font-weight:700;text-decoration:none;border-radius:10px">Скачать Setup</a>
+<a class="zx-secondary" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-Windows-x64.zip">ZIP без установки</a>
+</div>
+<div class="zx-card" style="background:#121821;border:1px solid #222c39;border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:10px">
+<div style="font-family:Unbounded,sans-serif;font-weight:700;font-size:20px">Linux</div>
+<div style="color:#a9b6c6;font-size:15px">Для Linux x64.</div>
+<a class="zx-btn" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-Linux-x86_64.AppImage" style="margin-top:8px;display:flex;align-items:center;justify-content:center;min-height:48px;background:#ffb020;color:#2b1a00;font-weight:700;text-decoration:none;border-radius:10px">Скачать AppImage</a>
+<a class="zx-secondary" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-Linux-x86_64.tar.gz">Архив tar.gz</a>
+</div>
+<div class="zx-card" style="background:#121821;border:1px solid #222c39;border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:10px">
+<div style="font-family:Unbounded,sans-serif;font-weight:700;font-size:20px">macOS</div>
+<div style="color:#a9b6c6;font-size:15px">Для Intel и Apple Silicon.</div>
+<a class="zx-btn" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-macOS.dmg" style="margin-top:8px;display:flex;align-items:center;justify-content:center;min-height:48px;border:1px solid #ffb020;color:#ffb020;font-weight:700;text-decoration:none;border-radius:10px">Скачать DMG</a>
+<a class="zx-secondary" href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/ZexoraLauncher-3.1.0-macOS.zip">Архив ZIP</a>
+</div>
+</div>
+<p class="zx-verify-note">Система может показать предупреждение при запуске. Сравни SHA‑256 скачанного файла с суммой для того же имени в релизе.</p>
+<div class="zx-check-links">
+  <a href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/SHA256SUMS.txt">SHA‑256 для Windows и Linux</a>
+  <a href="https://github.com/Felykxzy/ZexoraLauncher/releases/download/v3.1.0/SHA256SUMS-macOS.txt">SHA‑256 для macOS</a>
+</div>
+<details class="zx-verification">
+<summary>Как проверить скачанный файл</summary>
+<p class="zx-verify-note">Открой терминал в папке, куда скачал файл.</p>
+<div class="zx-command-grid">
+<div class="zx-command">
+    <div class="zx-command-bar"><span>Windows · PowerShell</span><button type="button" hidden>Копировать</button></div>
+    <pre tabindex="0"><code>Get-FileHash .\ZexoraLauncher-3.1.0-Windows-x64-Setup.exe -Algorithm SHA256</code></pre>
+    <span class="zx-copy-status" role="status"></span>
+  </div>
+<div class="zx-command">
+    <div class="zx-command-bar"><span>Linux · терминал</span><button type="button" hidden>Копировать</button></div>
+    <pre tabindex="0"><code>sha256sum ZexoraLauncher-3.1.0-Linux-x86_64.AppImage</code></pre>
+    <span class="zx-copy-status" role="status"></span>
+  </div>
+<div class="zx-command">
+    <div class="zx-command-bar"><span>macOS · терминал</span><button type="button" hidden>Копировать</button></div>
+    <pre tabindex="0"><code>shasum -a 256 ZexoraLauncher-3.1.0-macOS.dmg</code></pre>
+    <span class="zx-copy-status" role="status"></span>
+  </div>
+</div>
+</details>
+
+</div>
+</div>
+
+<!-- features -->
+<div id="features" class="zx-section" style="max-width:1160px;margin:0 auto;padding:64px 32px;box-sizing:border-box">
+<h2 style="margin:0 0 32px;font-family:Unbounded,sans-serif;font-weight:700;font-size:30px;text-wrap:balance">Что умеет</h2>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:28px 40px">
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">Поддерживаемые загрузчики</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Vanilla и сборки на Fabric, Forge, NeoForge и Quilt.</p></div>
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">Диагностика журналов</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Выбери журнал Minecraft, и Doctor покажет подсказки по известным ошибкам.</p></div>
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">Копии и восстановление</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Восстановление идёт в отдельную сборку, мир не затирается.</p></div>
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">Вход через Microsoft</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Обычный вход в лицензионный аккаунт.</p></div>
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">Перенос из Zexora 2.x</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Старые сборки импортируются.</p></div>
+<div style="border-top:2px solid #ffb020;padding-top:14px"><h3 style="margin:0 0 4px;font-size:18px;font-weight:600">ИИ-помощник для сборок</h3><p style="margin:0;color:#a9b6c6;font-size:15.5px">Builder подбирает моды по описанию, а список можно проверить перед созданием сборки.</p></div>
+</div>
+</div>
+
+</main>
+
+<!-- footer -->
+<footer style="border-top:1px solid #222c39">
+<div style="max-width:1160px;margin:0 auto;padding:32px 32px 44px;box-sizing:border-box;display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-between;font-size:14.5px;color:#8996a8">
+<div style="flex:1 1 440px;min-width:0;max-width:620px">Zexora Launcher — открытый проект на основе Prism Launcher, лицензия GPL-3.0. Не связан с Mojang, Microsoft и командой Prism. Minecraft — торговая марка Mojang Studios.</div>
+<div style="display:flex;flex-wrap:wrap;gap:8px 20px"><a href="https://github.com/Felykxzy/ZexoraLauncher" style="min-height:44px;display:inline-flex;align-items:center">Исходный код</a><a href="https://github.com/Felykxzy/ZexoraLauncher/releases" style="min-height:44px;display:inline-flex;align-items:center">Все версии</a></div>
+</div>
+</footer>
+
+</div>
+</body>
+</html>

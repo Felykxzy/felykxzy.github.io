@@ -1,0 +1,44 @@
+body{margin:0;background:#0b0e13}
+a{color:#ffb020}a:hover{color:#ffc95a}
+@keyframes zx-spin{to{transform:rotate(360deg)}}
+@keyframes zx-spin-rev{to{transform:rotate(-360deg)}}
+@keyframes zx-twinkle{0%,100%{opacity:.25}50%{opacity:.9}}
+@keyframes zx-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes zx-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.zx-shot{display:block;width:100%;height:auto;border-radius:10px;border:1px solid #222c39}
+.zx-ring-a{transform-origin:300px 300px;animation:zx-spin 90s linear infinite}
+.zx-ring-b{transform-origin:300px 300px;animation:zx-spin-rev 140s linear infinite}
+.zx-orbit{transform-origin:300px 300px;animation:zx-spin 24s linear infinite}
+.zx-planet{animation:zx-float 9s ease-in-out infinite}
+.zx-star{animation:zx-twinkle 4s ease-in-out infinite}
+.zx-star:nth-child(2n){animation-delay:1.3s}.zx-star:nth-child(3n){animation-delay:2.4s}
+.zx-hero-text{animation:zx-in .8s ease-out both}
+.zx-btn{transition:background .2s,border-color .2s,transform .2s}
+.zx-btn:hover{transform:translateY(-2px)}
+.zx-card{transition:border-color .2s,transform .2s}
+.zx-card:hover{border-color:#ffb020;transform:translateY(-3px)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+:where(a, button, summary, pre):focus-visible{outline:2px solid #ffb020;outline-offset:4px}
+.zx-hero-preview{display:block;position:absolute;inset:50% 6% auto;transform:translateY(-50%);border-radius:10px;border:1px solid #2a3647;box-shadow:0 22px 56px #0009}
+.zx-hero-preview img{display:block;width:100%;height:auto;border-radius:inherit}
+.zx-full-shot{display:block;border-radius:10px}
+.zx-shot{box-sizing:border-box}
+.zx-secondary{text-align:center;margin-top:auto;padding:6px 0}
+.zx-verify-note{margin:24px 0 8px;color:#a9b6c6;font-size:.9em;max-width:820px}
+.zx-check-links{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:15px}
+.zx-verification{margin-top:24px}
+.zx-verification summary{cursor:pointer;font-weight:600}
+.zx-command-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;margin-top:14px}
+.zx-command{min-width:0;border:1px solid #222c39;border-radius:12px;background:#0b0e13}
+.zx-command-bar{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:8px 12px;color:#a9b6c6;background:#18202b;border-radius:11px 11px 0 0;font-size:14px}
+.zx-command button{min-height:44px;padding:0 12px;border:1px solid #2a3647;border-radius:8px;color:#ffb020;background:transparent;font:inherit;cursor:pointer}
+.zx-command pre{box-sizing:border-box;overflow-x:auto;margin:0;padding:14px 12px;font-size:14px;color:#e9eff6}
+.zx-copy-status:not(:empty){display:block;padding:0 12px 10px;color:#a9b6c6;font-size:.85em}
+@media(max-width:540px){
+  .zx-nav,.zx-hero,.zx-section{padding-inline:18px!important}
+  .zx-nav{row-gap:5px!important}
+  .zx-hero{padding-top:18px!important;padding-bottom:42px!important;row-gap:12px!important}
+  .zx-hero-text p{margin-bottom:20px!important}
+  .zx-hero-text .zx-btn{padding-inline:18px!important}
+  .zx-section{padding-block:32px!important}
+}
