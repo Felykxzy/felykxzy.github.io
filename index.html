@@ -62,6 +62,10 @@ header{position:absolute;z-index:5;left:0;right:0;top:0;display:flex;justify-con
 .chips a.tool{background:rgba(94,242,255,.16);color:#bff7ff}.chips a:hover{background:rgba(255,255,255,.22)}.go{border:0;cursor:pointer}
 @media (min-width:900px) and (min-aspect-ratio:12/10){.chips{justify-content:flex-start}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.tools .info{max-height:calc(100% - 172px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain}
+.tools .info>*{flex-shrink:0}
+.tools .info h2{font-size:clamp(34px,5.2vw,70px);max-width:100%;overflow-wrap:anywhere}
+.tools .tc p{flex-wrap:wrap}
 @media (prefers-reduced-motion:reduce){.play{animation:none}#deck{transition:none}}
 </style>
 </head>
@@ -82,7 +86,8 @@ header{position:absolute;z-index:5;left:0;right:0;top:0;display:flex;justify-con
 
 <section class="slide tools" data-i="5" style="--bgc:#06242b;--c:#5ef2ff" aria-label="Утилиты"><canvas></canvas>
 <div class="info"><div class="kicker">утилиты</div><h2>Инструменты</h2><p class="tag">Полезные штуки для игр. Бесплатно, код открыт.</p>
-<div class="tl"><div class="tc"><b>Дота-гайд</b><span>Винрейты героев, что собирать, против кого играть</span><p><a class="go2" href="dota/">Открыть</a><a href="https://github.com/Felykxzy/felykxzy.github.io/tree/main/dota">GitHub</a></p></div>
+<div class="tl"><div class="tc"><b>Zexora Launcher</b><span>Лаунчер Minecraft для Windows, Linux и macOS.</span><p><a class="go2" href="zexora/">Страница загрузки</a></p></div>
+<div class="tc"><b>Дота-гайд</b><span>Винрейты героев, что собирать, против кого играть</span><p><a class="go2" href="dota/">Открыть</a><a href="https://github.com/Felykxzy/felykxzy.github.io/tree/main/dota">GitHub</a></p></div>
 <div class="tc"><b>Сборщик модов Minecraft</b><span>Выбери моды или жанры и получи сборку для Prism. Работает и на телефоне</span><p><a class="go2" href="minecraft/">Открыть</a><a href="minecraft/mc-modpack.zip" download>Для ПК</a><a href="https://github.com/Felykxzy/felykxzy.github.io/tree/main/minecraft">GitHub</a></p></div></div></div></section>
 <div class="slide soon" data-i="6" style="--bgc:#05040f;--c:#a77bff" role="group" aria-label="Секрет"><canvas></canvas>
 <div class="info"><div class="kicker">секретно</div><h2>???</h2><p class="tag">Что-то новое уже в работе. Новые игры скоро, загляни позже.</p><span class="play">СКОРО</span></div></div>
