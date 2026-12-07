@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09090e">
+<title>Балаган безумия: что собирать</title>
+<meta name="description" content="Dota 2, второй акт Тёмного карнавала: на какого героя что собирать в режиме «Балаган безумия». Предметы, реликвии и сувениры.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Philosopher:wght@700&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#09090e;--panel:#13131b;--panel2:#1b1b26;--gold:#e0b95e;--gold-d:#8c6c2c;--red:#d23b24;--ink:#efeadc;--mut:#a39f92;--up:#62d97a;--head:"Philosopher",Georgia,serif;--body:"Rubik",system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{overflow-x:hidden;-webkit-text-size-adjust:100%}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.5 var(--body)}
+body{min-height:100vh;padding:max(14px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:radial-gradient(520px 300px at 50% -60px,rgba(210,59,36,.38),transparent 70%),var(--bg)}
+.wrap{max-width:760px;margin:0 auto;min-width:0}.wrap *{min-width:0}
+header{display:flex;align-items:center;gap:12px;padding-bottom:16px;margin-bottom:14px;border-bottom:2px solid var(--gold-d)}
+.back{display:inline-flex;align-items:center;height:40px;padding:0 16px;color:var(--ink);text-decoration:none;font:500 13px var(--body);background:var(--panel2);flex:none}
+h1{margin:0;font:700 clamp(18px,5.4vw,28px)/1.15 var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--gold)}
+h2{margin:28px 0 10px;font:700 21px/1.2 var(--head);color:var(--gold)}
+p{margin:0 0 10px}
+.meta{color:var(--mut);font-size:13px}
+.box{background:var(--panel);border-left:3px solid var(--gold-d);padding:12px 14px;margin:0 0 10px}
+.box ul{margin:6px 0 0;padding-left:20px}.box li{margin:3px 0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 8px;text-align:left;border-bottom:1px solid #26262f;vertical-align:top}
+th{color:var(--mut);font-weight:500}
+.tw{overflow-x:auto}
+details.hero{background:var(--panel);margin:0 0 8px;border:1px solid #23232e}
+details.hero>summary{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:56px;cursor:pointer;list-style:none}
+details.hero>summary::-webkit-details-marker{display:none}
+details.hero>summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.ic{width:44px;height:44px;object-fit:cover;background:#0d0d14;border:1px solid var(--gold-d);flex:none}
+.nm{font:700 18px var(--head)}
+.tg{margin-left:auto;font:500 12.5px var(--body);color:var(--up);text-align:right}
+.in{padding:4px 14px 14px}
+.lb{margin:12px 0 5px;color:var(--mut);font-size:12.5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.c{padding:4px 10px;background:var(--panel2);font-size:13.5px;border-left:2px solid var(--gold-d)}
+.c.r{border-left-color:var(--red)}.c.s{border-left-color:var(--up)}
+.pairs{margin:0;padding-left:20px}
+a{color:var(--gold)}
+.note{color:var(--mut);font-size:12.5px;margin:18px 0 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><a class="back" href="./">‹ Дота</a><h1>Балаган безумия</h1></header>
+<p class="meta">Второй акт «Тёмного карнавала» вышел 3 декабря 2026. Режим новый, цифры предварительные: я собрал их 7 декабря из открытых гайдов и статистики игроков.</p>
+
+<div class="box"><b>Как это работает</b>
+<ul>
+<li>Кооператив на четверых: комнаты с врагами, боссы, магазин между боями.</li>
+<li>Силу героя дают три вещи: обычные предметы, реликвии (собираются по рецепту из компонентов) и сувениры (особые эффекты, чаще для конкретного героя).</li>
+<li>В магазине советуют обновлять ассортимент не больше 2–3 раз в начале и «замораживать» предмет, который копите. На этапе 2-2 потолок цены растёт с 6000 до 10000, поэтому золото лучше накопить заранее.</li>
+</ul></div>
+
+<h2>Что собирать на героя</h2>
+<p class="meta">Герои идут по силе по данным гайдов. Нажмите на героя, чтобы увидеть сборку. Названия предметов даны как в игре, по-английски.</p>
+<div id="heroes"></div>
+
+<h2>Сильные пары</h2>
+<div class="box"><ul class="pairs">
+<li>Legion Commander + Largo — 67% побед</li>
+<li>Timbersaw + Largo — 67%</li>
+<li>Mirana + Legion Commander — 63%</li>
+<li>Legion Commander + Muerta — 62%</li>
+</ul></div>
+
+<h2>Реликвии: из чего собрать</h2>
+<p class="meta">Реликвию собирают из готовых предметов и доплачивают за рецепт. Часть реликвий не требует доплаты.</p>
+<div class="box tw"><table id="rel"><thead><tr><th>Реликвия</th><th>Из чего</th><th>Рецепт</th></tr></thead><tbody></tbody></table></div>
+
+<h2>Качество улучшений в магазине</h2>
+<div class="box tw"><table>
+<thead><tr><th>Качество</th><th>Шанс в лавке</th><th>Цена</th></tr></thead>
+<tbody>
+<tr><td>Обычное</td><td>остальное</td><td>250</td></tr>
+<tr><td>Необычное</td><td>30%</td><td>500</td></tr>
+<tr><td>Редкое</td><td>8%</td><td>800</td></tr>
+<tr><td>Легендарное</td><td>1%</td><td>1200</td></tr>
+<tr><td>Древнее и выше</td><td colspan="2">только через Augment Upgrader (1500 золота)</td></tr>
+</tbody></table></div>
+
+<p class="note">Источники: <a href="https://esports.ru/dota-2/wiki/vse-relikvii-balagana-bezumiya-v-dota-2/">esports.ru (реликвии)</a>, <a href="https://battlepass.ru/dota2/temnyy-karnaval/balagan-bezumiya/predmety">battlepass.ru (предметы)</a>, <a href="https://statsdota.com/events/balagan-bezumiya">statsdota</a>, <a href="https://www.sweetdotahub.com/balagan/">Sweet Dota Hub</a>, <a href="https://dotacounterpick.com/midway-of-madness">dotacounterpick</a>. Сайты местами расходятся в оценке героев, а для части героев данных нет, поэтому на некоторых карточках меньше строк. Это советы по статистике, не правила.</p>
+</div>
+<script>
+(function () {
+  var IMG = "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/";
+  var H = [
+    { n: "Largo", k: "largo", t: "Сильнейший, 62% побед", sp: "Frogstomp → Croak of Genius → Catchy Lick → Amphibian Rhapsody",
+      e: ["Boots of Speed", "Arcane Boots", "Tranquil Boots", "Kaya"], m: ["Aghanim's Scepter", "Kaya and Sange", "Guardian Greaves", "Ristul's Devotion"], l: ["Shiva's Guard", "Bloodstone", "Octarine Core", "Boots of Bearing"],
+      r: ["Giant's Ring", "Wand of the Brine", "Timeless Relic"], s: ["Swan Song Score", "Frogling Flippers", "Stomping Metronome", "Bottomless Gullet"], x: "Лучше всего идёт сборка с упором на Croak of Genius (77% побед)." },
+    { n: "Legion Commander", k: "legion_commander", t: "Очень сильный, 58%", sp: "Overwhelming Odds → Moment of Courage → Press The Attack → Gladiators, Unite!",
+      e: ["Boots of Speed", "Phase Boots", "Power Treads", "Morbid Mask"], m: ["Assault Cuirass", "Sabatons of Mordiggian", "Daedalus", "Satanic"], l: ["Ristul's Devotion", "Aghanim's Scepter", "Butterfly", "Radiance"],
+      r: ["Watcher's Gaze", "Giant's Ring", "Havoc Hammer"], s: ["Bronze Legion Emblem", "Stonehall Gauntlet", "Pyrebrand", "Commander's Warhorn"], x: "Лучше всего идёт сборка с упором на Overwhelming Odds (70% побед)." },
+    { n: "Venomancer", k: "venomancer", t: "Очень сильный, 56%", sp: "Plague Ward → Venomous Gale → Snakekiss → Noxious Plague",
+      e: ["Boots of Speed", "Arcane Boots", "Tranquil Boots"], m: ["Aghanim's Scepter", "Octarine Core", "Guardian Greaves", "Aether Lens"], l: ["Boots of Bearing", "Bloodstone", "Shiva's Guard", "Hydra's Breath", "Radiance", "Parasma"],
+      r: ["Trident", "Spell Prism", "Wand of the Brine"], s: ["Serpent Locket", "Miasma Fang", "Nesting Urn", "Spiteblood Gland"], x: "Лучше всего идёт сборка с упором на Snakekiss (72% побед)." },
+    { n: "Mirana", k: "mirana", t: "Сильная, 55%", m: ["Aghanim's Scepter", "Daedalus", "Hydra's Breath", "Mjollnir", "Butterfly", "Power Treads"],
+      r: ["Trident", "Treads of Ermacor", "Spell Prism"], s: ["Moonstrider Saddle", "Starcaller's Sight", "Moonlit Fletching", "Sunburst Quiver"], x: "Лучше всего идёт сборка с упором на Leap (72% побед). Порядок предметов в источнике не указан." },
+    { n: "Hoodwink", k: "hoodwink", t: "Сильный, 55%", sp: "Acorn Shot → Bushwhack → Scurry → Sharpshooter",
+      e: ["Boots of Speed", "Power Treads", "Gloves of Haste", "Crystalys"], m: ["Mjollnir", "Daedalus", "Hydra's Breath", "Butterfly"], l: ["Watcher's Gaze", "Desolator", "Yasha and Kaya", "Aghanim's Scepter", "Octarine Core"],
+      r: ["Watcher's Gaze", "Treads of Ermacor", "Ballista"], s: ["Conifer Caltrops", "Seed Repeater", "Bandit's Net", "Squirrel Scope"], x: "Лучше всего идёт сборка с упором на Scurry (69% побед)." },
+    { n: "Marci", k: "marci", t: "Сильная, 54%", m: ["Aghanim's Scepter", "Daedalus", "Satanic", "Sabatons of Mordiggian"],
+      r: ["Giant's Ring", "Treads of Ermacor", "Penta-Edged Sword"], s: ["Royal Escort Sash", "Springstep Boots", "Porter's Gauntlets", "Tempest Wraps"], x: "Лучше всего идёт сборка с упором на Bodyguard (70% побед). Порядок предметов в источнике не указан." },
+    { n: "Muerta", k: "muerta", t: "Сильная, 54%", sp: "Gunslinger → Dead Shot → The Calling → Pierce the Veil",
+      e: ["Boots of Speed", "Power Treads", "Gloves of Haste", "Dragon Lance"], m: ["Mjollnir", "Hydra's Breath", "Daedalus", "Crystalys"], l: ["Parasma", "Yasha and Kaya", "Swift Blink", "Aghanim's Scepter"],
+      r: ["Ballista", "Slippers of the Abyss"], s: ["Revenant Charm", "Restless Stage", "Deadeye Flintlocks"], x: "Лучше всего идёт сборка с упором на The Calling (73% побед)." },
+    { n: "Timbersaw", k: "shredder", t: "Сильный, 54%", sp: "Whirling Death → Reactive Armor → Timber Chain → Chakram",
+      e: ["Boots of Speed", "Arcane Boots", "Kaya"], m: ["Kaya and Sange", "Aghanim's Scepter", "Shiva's Guard", "Guardian Greaves"], l: ["Octarine Core", "Bloodstone", "Crimson Guard", "Consecrated Wraps", "Assault Cuirass", "Pipe of Insight"],
+      x: "Bloodstone в конце забега даёт заметно больше побед. Реликвии и сувениры для него в источниках не разобраны." },
+    { n: "Gyrocopter", k: "gyrocopter", t: "Средне-сильный, 53%", m: ["Daedalus", "Satanic", "Hydra's Breath", "Aghanim's Scepter", "Butterfly", "Power Treads"],
+      s: ["Wingman's Badge", "Grand Magus Staff", "Jaw of the Vile"], x: "Это самые частые покупки в конце забега, а не проверенная лучшая сборка." }
+  ];
+  var RL = [
+    ["Treads of Ermacor", "Power Treads + Vambrace", "2000"], ["Spell Prism", "Quickening Charm + Ultimate Orb", "600"], ["Watcher's Gaze", "Desolator + Helm of Iron Will", "1500"],
+    ["Giant's Ring", "Ring of Health + Reaver + Ogre Axe", "1200"], ["Slippers of the Abyss", "Phase Boots + Mask of Madness + Talisman of Evasion", "1150"], ["Paladin Sword", "Sange + Vampire Fangs", "1000"],
+    ["Timeless Relic", "Fairy's Trinket + Mystic Staff", "1000"], ["Havoc Hammer", "Reaver + Chasm Stone + Mithril Hammer", "без доплаты"], ["Wand of the Brine", "Mystic Staff + Kaya", "600"],
+    ["Trident", "Kaya + Sange + Yasha", "1000"], ["Force Boots", "Boots of Speed + Force Staff + Aether Lens", "без доплаты"], ["Minotaur Horn", "Sange + Vanguard + Wind Lace", "без доплаты"],
+    ["Penta-Edged Sword", "Broom Handle + Broadsword + Sacred Relic", "1500"], ["Elven Tunic", "Pelt of the Old Wolf + Hyperstone + Talisman of Evasion", "500"], ["Telescope", "Keen Optic + Aether Lens + Ultimate Orb", "без доплаты"],
+    ["Trickster Cloak", "Solar Crest + Glimmer Cape", "1200"], ["Vambrace", "два одинаковых Bracer, Null Talisman или Wraith Band", "990"], ["Devil's Will", "Dagon 5 уровня", "1100"],
+    ["Book of the Dead", "Necronomicon 3 уровня", "1250"], ["Prince's Knife", "Falcon Blade + Mage Slayer", "750"], ["Khanda", "Phylactery + Crystalys", "без доплаты"], ["Ballista", "Enchanted Quiver + Dragon Lance", "1800"]
+  ];
+  function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+  function row(box, label, arr, cls) {
+    if (!arr || !arr.length) return;
+    box.appendChild(el("div", "lb", label));
+    var w = el("div", "chips"); arr.forEach(function (i) { w.appendChild(el("span", "c" + (cls ? " " + cls : ""), i)); }); box.appendChild(w);
+  }
+  var root = document.getElementById("heroes");
+  H.forEach(function (h, i) {
+    var d = el("details", "hero"); if (i === 0) d.open = true;
+    var s = el("summary"), im = el("img", "ic"); im.alt = ""; im.loading = "lazy"; im.src = IMG + h.k + ".png"; im.onerror = function () { im.style.visibility = "hidden"; };
+    s.appendChild(im); s.appendChild(el("span", "nm", h.n)); s.appendChild(el("span", "tg", h.t)); d.appendChild(s);
+    var b = el("div", "in");
+    if (h.sp) { b.appendChild(el("div", "lb", "Порядок способностей")); b.appendChild(el("div", "", h.sp)); }
+    row(b, "Ранние предметы", h.e); row(b, h.l ? "Основные предметы" : "Предметы", h.m); row(b, "Поздние предметы", h.l);
+    row(b, "Реликвии", h.r, "r"); row(b, "Сувениры", h.s, "s");
+    if (h.x) { var n = el("p", "meta", h.x); n.style.marginTop = "12px"; b.appendChild(n); }
+    d.appendChild(b); root.appendChild(d);
+  });
+  var tb = document.querySelector("#rel tbody");
+  RL.forEach(function (r) { var tr = el("tr"); r.forEach(function (c) { tr.appendChild(el("td", "", c)); }); tb.appendChild(tr); });
+})();
+</script>
+</body>
+</html>
