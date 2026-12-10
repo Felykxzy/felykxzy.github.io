@@ -97,6 +97,30 @@ h3::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--go
 .guide-stages{display:grid;gap:8px}.guide-stages section{padding:12px 14px;background:var(--panel2);border-radius:12px;border-left:2px solid var(--gold-d)}
 .guide-stages b{color:var(--gold)}.guide-stages p{margin:5px 0 0}
 @media(max-width:699px){dialog{width:100%;height:100dvh;max-height:100dvh;max-width:100%;margin:0;border:0}.sheet{padding-top:max(14px,env(safe-area-inset-top))}}
+
+/* Vertical-only layout: no horizontal scrolling or oversized grid tracks. */
+html,body{width:100%;max-width:100%;overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y pinch-zoom}
+html{overflow-x:clip}
+.wrap,.sheet,#det{width:100%;max-width:100%;min-width:0;overflow-wrap:anywhere}
+#rk,#at{display:flex;flex-wrap:wrap;overflow:visible;margin-inline:0;padding:2px 0;gap:6px}
+#rk .chip,#at .chip{flex:1 1 auto;max-width:100%;height:auto;min-height:36px;padding-block:8px;white-space:normal}
+.row select{width:100%;max-width:100%;min-width:0;font-size:16px}
+.row input{width:100%;font-size:16px}
+dialog{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom}
+html:has(dialog[open]){overflow:hidden}
+.sheet *{min-width:0}
+.rk{grid-template-columns:repeat(8,minmax(0,1fr))}
+.rk small{font-size:10px}
+.tmg{grid-template-columns:repeat(auto-fit,minmax(min(44px,100%),1fr))!important}
+.tmg>div{min-width:0;overflow-wrap:anywhere}
+.items{display:grid;grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:8px}
+.it{width:100%;max-width:100%;overflow-wrap:anywhere}
+.it img{width:100%;max-width:76px;height:auto;aspect-ratio:58/43;margin:0 auto 4px}
+.vs{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vr .ic{flex-shrink:0}.vr em{flex-shrink:0;text-align:right}
+.hero-name{right:12px;overflow-wrap:anywhere}
+@media(max-width:520px){.vs{grid-template-columns:minmax(0,1fr)}.sheet{padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))}.hero-banner{min-height:180px}.h{grid-template-columns:44px minmax(0,1fr) auto;gap:8px}.h .ic{width:44px;height:44px}.wr{font-size:19px}.rk{gap:3px}.rk small{font-size:9px}.items{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:340px){.hero-stats strong{font-size:16px}.hero-stats small{font-size:10px}.rk small{font-size:8px}}
 </style>
 </head>
 <body>
