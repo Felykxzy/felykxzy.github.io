@@ -90,22 +90,36 @@
       return m;
     });
   }
+  var guideRequest = 0;
+  function guide(h) {
+    var roles = h.roles || [], has = function (r) { return roles.indexOf(r) !== -1; };
+    var stages = has("Carry") ? ["Добивай крипов и сохраняй ресурсы на линии.", "Фарми безопасные участки карты, участвуй в боях после ключевых предметов.", "Следи за позиционированием и выбирай момент для атаки."] : has("Initiator") ? ["Контролируй линию и следи за ресурсами для способностей.", "Согласовывай начало командных боёв с союзниками.", "Не начинай бой без готовности команды."] : has("Support") ? ["Помогай союзнику на линии и контролируй обзор.", "Обеспечивай обзор и перемещайся вместе с командой.", "Сохраняй дистанцию и ресурсы для помощи союзникам."] : ["Получай опыт и золото на линии.", "Играй вокруг целей команды и ключевых предметов.", "Следи за позиционированием и готовностью команды."];
+    return '<h3>Как играть</h3><p class="sub">Общие советы по роли героя, не индивидуальная стратегия патча.</p><div class="guide-stages">' + stages.map(function(t,i){return '<section><b>'+["0–10 мин · Линия","10–25 мин · Середина игры","25+ мин · Поздняя игра"][i]+'</b><p>'+esc(t)+'</p></section>';}).join("")+'</div>';
+  }
+  function heroBanner(h,s) {
+    var total = st.heroes.reduce(function(n,x){return n+sumGrp(x,GROUPS[0])[0];},0);
+    var art = (h.img || h.icon || "").replace(/\?.*$/, "");
+    var pick = total ? pct(s[0]*10/total) : "—";
+    return '<div class="hero-banner"><img alt="" src="'+CDN+esc(art)+'"><div class="hero-name">'+esc(h.localized_name)+'</div><button class="x" type="button" aria-label="Назад" id="cl">‹</button></div><p class="hero-roles">'+esc((h.roles||[]).join(" · "))+'</p><div class="hero-stats"><div><strong>'+(s[0]?pct(s[1]/s[0]):"—")+'</strong><small>Винрейт</small></div><div><strong>'+pick+'</strong><small>Пикрейт (оценка)</small></div><div><strong>'+s[0].toLocaleString("ru")+'</strong><small>Игр</small></div></div><p class="sub">Все ранги · OpenDota</p>';
+  }
   function openHero(h) {
-    var dl = $("dl"), sh = $("sh");
+    var dl = $("dl"), sh = $("sh"), request = ++guideRequest;
     var g = GROUPS[0], br = [];
     for (var i = 1; i <= 8; i++) { var p = h[i + "_pick"] || 0; br.push([p, p ? (h[i + "_win"] || 0) / p : 0]); }
     var s = sumGrp(h, g);
-    sh.innerHTML = '<div class="top" data-a="' + esc(h.primary_attr || "") + '"><img class="ic" alt="" src="' + CDN + esc(h.icon.replace(/\?.*$/, "")) + '"><div><div class="nm" style="font-size:24px">' + esc(h.localized_name) + '</div><div class="sub">' + esc((h.roles || []).join(", ")) + " · винрейт " + pct(s[1] / s[0]) + '</div></div><button class="x" type="button" aria-label="Закрыть" id="cl">×</button></div>' +
+    sh.innerHTML = heroBanner(h,s) +
       "<h3>Винрейт по рангам</h3>" + '<div class="rk">' + br.map(function (x, k) { return "<div>" + (x[0] > 200 ? "<span>" + (x[1] * 100).toFixed(0) + "</span><b style=\"height:" + Math.max(4, Math.min(100, (x[1] - .4) / .2 * 100)) + '%"></b>' : "<span>–</span><b style=\"height:3px;opacity:.3\"></b>") + "<small>" + BR[k].slice(0, 4) + "</small></div>"; }).join("") + "</div>" +
-      '<div id="det"><div class="sk" style="margin-top:16px"></div></div>';
+      guide(h) + '<div id="det"><div class="sk" style="margin-top:16px"></div></div>';
     $("cl").onclick = function () { dl.close(); };
     if (!dl.open) dl.showModal();
+    dl.scrollTop = 0;
     Promise.all([loadItems(), cached("ip" + h.id, API + "heroes/" + h.id + "/itemPopularity"),
       cached("mu" + h.id, API + "heroes/" + h.id + "/matchups").catch(function () { return []; }),
       cached("tm" + h.id, API + "scenarios/itemTimings?hero_id=" + h.id).catch(function () { return []; })]).then(function (r) {
+      if (request !== guideRequest || !dl.open) return;
       var items = r[0], pop = r[1], mu = r[2], tm = r[3], out = "";
       var PH = [["start_game_items", "Старт"], ["early_game_items", "Начало игры"], ["mid_game_items", "Середина"], ["late_game_items", "Конец игры"]];
-      out += "<h3>Что собирать</h3>";
+      out += "<h3>Что собирать</h3><p class=\"sub\">Популярные предметы по стадиям игры, не обязательный порядок покупки.</p>";
       PH.forEach(function (ph) {
         var o = pop[ph[0]] || {}, arr = Object.keys(o).map(function (id) { return [items[id], o[id]]; }).filter(function (x) {
           var it = x[0]; if (!it) return false; if (/^recipe/.test(it.k)) return false;
@@ -137,7 +151,7 @@
       if (list.length >= 4) out += '<div class="vs"><div><div class="ph">Силён против</div>' + vr(list.slice(0, 6)) + '</div><div><div class="ph">Слаб против</div>' + vr(list.slice(-6).reverse()) + "</div></div><p class=\"sub\">Игр на каждую пару мало, поэтому цифры примерные.</p>";
       else out += '<p class="sub">Пока мало данных по этому герою.</p>';
       $("det").innerHTML = out;
-    }).catch(function () { $("det").innerHTML = '<div class="err">Не получилось загрузить подробности. Проверь интернет и нажми на героя ещё раз.</div>'; });
+    }).catch(function () { if (request !== guideRequest || !dl.open) return; $("det").innerHTML = '<div class="err">Не получилось загрузить подробности. Проверь интернет и нажми на героя ещё раз.</div>'; });
   }
 
   function init() {
