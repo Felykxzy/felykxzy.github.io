@@ -167,29 +167,15 @@
     var pu = 1 + .03 * Math.sin(t * 2); g.strokeStyle = "rgba(167,123,255," + (.35 - .15 * Math.sin(t * 2)) + ")"; g.lineWidth = 2 * u; g.beginPath(); g.arc(cx, cy, (R + 14 * u) * pu, 0, TAU); g.stroke();
   }
   /* 6. Секрет: тёмная пустота, глитч и таинственный шар */
-  function s6(g, w, h, t) {
-    var G = geo(w, h), u = G.u, ah = G.ah, i, k;
-    g.fillStyle = "#05040f"; g.fillRect(0, 0, w, h);
-    var cx = w / 2, cy = ah * .44, R = 70 * u;
-    glow(g, cx, cy, R * 3.4, "255,60,90", .16 + .05 * Math.sin(t * 2)); glow(g, cx, cy, R * 2.2, "167,123,255", .22);
-    // шумовые пиксели
-    for (i = 0; i < 90; i++) { var x = rnd(i + 3) * w, y = rnd(i + 40) * ah * 1.1, fl = Math.abs(Math.sin(t * (2 + rnd(i) * 5) + i)); g.fillStyle = "rgba(255,255,255," + (fl * .35 * rnd(i + 9)) + ")"; var sz = (1 + rnd(i + 5) * 3) * u; g.fillRect(x, y, sz, sz); }
-    // кольца-замок
-    for (i = 0; i < 3; i++) { g.save(); g.translate(cx, cy); g.rotate(t * (.35 + i * .2) * (i % 2 ? -1 : 1)); g.strokeStyle = "rgba(255,255,255," + (.22 - i * .05) + ")"; g.lineWidth = 2 * u; g.setLineDash([(18 + i * 10) * u, (12 + i * 6) * u]); g.beginPath(); g.arc(0, 0, R * (1.35 + i * .32), 0, TAU); g.stroke(); g.restore(); }
-    g.setLineDash([]);
-    // шар
-    var og = g.createRadialGradient(cx - R * .3, cy - R * .35, R * .1, cx, cy, R); og.addColorStop(0, "#3b2a78"); og.addColorStop(1, "#0b0820");
-    g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fillStyle = og; g.fill(); g.lineWidth = 3 * u; g.strokeStyle = "rgba(167,123,255,.7)"; g.stroke();
-    var gl = (Math.sin(t * 7) > .93) ? (rnd(Math.floor(t * 30)) - .5) * 10 * u : 0;
-    g.font = "800 " + R * 1.25 + "px " + FONT; g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillStyle = "rgba(255,60,90,.55)"; g.fillText("?", cx + 3 * u + gl, cy + R * .06); g.fillStyle = "rgba(94,242,255,.55)"; g.fillText("?", cx - 3 * u - gl, cy + R * .06);
-    g.fillStyle = "#fff"; g.fillText("?", cx, cy + R * .06);
-    // «засекреченные» строки
-    for (i = 0; i < 4; i++) { var bw = (80 + rnd(i + 70) * 110) * u, bx = cx - bw / 2, by = ah * .86 + i * 12 * u; g.fillStyle = "rgba(255,255,255," + (.1 + .06 * Math.sin(t + i)) + ")"; rr(g, bx, by, bw, 6 * u, 3 * u); g.fill(); }
-    // бегущая полоса глитча
-    var sy = ((t * .18) % 1.2) * ah; g.fillStyle = "rgba(167,123,255,.07)"; g.fillRect(0, sy, w, 22 * u);
-    for (i = 0; i < ah; i += 4) { g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(0, i, w, 1); }
-  }
+  function s6(g,w,h,t){
+var G=geo(w,h),cx=w/2,cy=G.ah*.39,R=Math.min(w*.43,G.ah*.36),blink=Math.max(.04,1-Math.pow(Math.max(0,Math.cos(t*1.1)),100));
+g.fillStyle="#070306";g.fillRect(0,0,w,h);glow(g,cx,cy,R*2,"255,25,50",.24);
+var cell=Math.max(3,R/29),chars=" .:+x%#@",px=cx+Math.sin(t*.8)*R*.18,py=cy+Math.sin(t*.55)*R*.06;
+g.font=cell*1.15+"px monospace";g.textAlign="center";g.textBaseline="middle";
+for(var y=-R*.65;y<R*.65;y+=cell*1.3)for(var x=-R;x<R;x+=cell){var nx=x/R,ny=y/R,edge=.49*Math.pow(Math.max(0,1-nx*nx),.72)*blink;if(Math.abs(ny)>edge)continue;var dx=(cx+x-px)/R,dy=(cy+y-py)/R,r=Math.hypot(dx,dy),a=Math.atan2(dy,dx),v=.55+.22*Math.sin(a*47+r*40)+.13*Math.sin(a*91-r*20);if(r<.15)continue;var iris=r<.48;var l=iris?Math.max(.15,v):.8*(1-Math.abs(nx)*.55);g.fillStyle=iris?"rgb("+Math.round(255*l)+","+Math.round(36*l)+","+Math.round(53*l)+")":"rgba(255,225,230,"+l+")";g.fillText(chars[Math.min(7,Math.floor(l*8))],cx+x,cy+y);}
+g.strokeStyle="rgba(255,65,85,.23)";g.lineWidth=1;g.beginPath();g.ellipse(cx,cy,R*1.12,R*.69,0,0,TAU);g.stroke();
+g.font=Math.max(7,R*.065)+"px monospace";g.fillStyle="#ff5266";g.fillText("AURA / INTERACTIVE SYSTEM",cx,cy+R*.82);
+}
   /* 7. Утилиты: чертёж с шестерёнками */
   function gear(g, cx, cy, r, n, rot, col, u) {
     g.save(); g.translate(cx, cy); g.rotate(rot); g.beginPath();
