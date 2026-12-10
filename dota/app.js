@@ -175,6 +175,8 @@
 
   function init() {
     ["heroes","meta","fav"].forEach(function(m){var b=$("nav"+m);if(b)b.onclick=function(){mode=m;["heroes","meta","fav"].forEach(function(k){$("nav"+k).setAttribute("aria-pressed",k===m);});render();};});
+    var section = new URLSearchParams(location.search).get("section");
+    if (section === "meta" || section === "fav") { mode = section; ["heroes","meta","fav"].forEach(function(k){$("nav"+k).setAttribute("aria-pressed",k===mode);}); }
     buildChips();
     $("q").oninput = function () { st.q = this.value.trim().toLowerCase(); render(); };
     $("so").onchange = function () { st.sort = this.value; render(); };
