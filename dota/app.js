@@ -48,19 +48,22 @@
     if (!st.cmp) return null;
     return st.hist.filter(function (s) { return s.d === st.cmp; })[0] || null;
   }
+  var mode = "heroes", favorites = [];
+  try { favorites = JSON.parse(localStorage.getItem("dota_favorites") || "[]"); if (!Array.isArray(favorites)) favorites = []; } catch(e) {}
   function render() {
     var g = GROUPS.filter(function (x) { return x.id === st.grp; })[0], base = baseSnap(), rows = [], tot = [];
     st.heroes.forEach(function (h) { tot.push(sumGrp(h, g)[0]); });
     tot.sort(function (a, b) { return a - b; });
     var minPick = Math.max(150, (tot[tot.length >> 1] || 0) * 0.25);
     st.heroes.forEach(function (h) {
+      if (mode === "fav" && favorites.indexOf(h.id) === -1) return;
       if (st.attr && h.primary_attr !== st.attr) return;
       if (st.q && h.localized_name.toLowerCase().indexOf(st.q) < 0) return;
       var s = sumGrp(h, g), wr = s[0] ? s[1] / s[0] : 0, d = null;
       if (base && base.h[h.id]) { var b = snapGrp(base.h[h.id], g.id); if (b[0] > 100 && s[0] > 100) d = (wr - b[1] / b[0]) * 100; }
       rows.push({ h: h, p: s[0], wr: wr, d: d, low: s[0] < minPick });
     });
-    var so = st.sort;
+    var so = mode === "meta" ? "wr" : st.sort;
     rows.sort(function (a, b) {
       if (so === "pk") return b.p - a.p;
       if (so === "dl" || so === "dd") { var x = a.d === null ? -99 * (so === "dl" ? 1 : -1) : a.d, y = b.d === null ? -99 * (so === "dl" ? 1 : -1) : b.d; return so === "dl" ? y - x : x - y; }
@@ -72,7 +75,7 @@
     rows.forEach(function (r, i) {
       var b = document.createElement("button"); b.type = "button"; b.className = "h"; b.setAttribute("data-a", r.h.primary_attr || "");
       var dd = r.d === null ? "" : '<span class="d ' + (r.d > 0.05 ? "up" : r.d < -0.05 ? "dn" : "fl") + '">' + (r.d > 0.05 ? "▲ +" : r.d < -0.05 ? "▼ " : "• ") + r.d.toFixed(1).replace(".", ",") + '</span>';
-      b.innerHTML = '<img class="ic" loading="lazy" alt="" src="' + CDN + esc(r.h.icon.replace(/\?.*$/, "")) + '"><div><div class="nm">' + esc(r.h.localized_name) + '</div><div class="sub">' + r.p.toLocaleString("ru") + " игр" + (r.low ? " · мало данных" : "") + '</div><div class="bar"><i style="width:' + Math.max(4, Math.min(100, (r.wr - .4) / .2 * 100)) + '%"></i></div></div><div class="wr">' + pct(r.wr) + dd + "</div>";
+      b.innerHTML = '<img class="ic" loading="lazy" alt="" src="' + CDN + esc((r.h.img || r.h.icon).replace(/\?.*$/, "")) + '"><div><div class="nm">' + esc(r.h.localized_name) + '</div><div class="sub">' + r.p.toLocaleString("ru") + " игр" + (r.low ? " · мало данных" : "") + '</div><div class="bar"><i style="width:' + Math.max(4, Math.min(100, (r.wr - .4) / .2 * 100)) + '%"></i></div></div><div class="wr">' + pct(r.wr) + dd + "</div>";
       b.onclick = function () { openHero(r.h); };
       ls.appendChild(b);
     });
@@ -110,6 +113,22 @@
     sh.innerHTML = heroBanner(h,s) +
       "<h3>Винрейт по рангам</h3>" + '<div class="rk">' + br.map(function (x, k) { return "<div>" + (x[0] > 200 ? "<span>" + (x[1] * 100).toFixed(0) + "</span><b style=\"height:" + Math.max(4, Math.min(100, (x[1] - .4) / .2 * 100)) + '%"></b>' : "<span>–</span><b style=\"height:3px;opacity:.3\"></b>") + "<small>" + BR[k].slice(0, 4) + "</small></div>"; }).join("") + "</div>" +
       guide(h) + '<div id="det"><div class="sk" style="margin-top:16px"></div></div>';
+    var det = $("det"), tabs = document.createElement("div"), stats = document.createElement("section"), tips = document.createElement("section"), skills = document.createElement("section"), builds = document.createElement("section");
+    var rank = sh.querySelector(".rk"), heading = rank.previousElementSibling, guideHeading = sh.querySelector(".guide-stages").previousElementSibling.previousElementSibling;
+    stats.appendChild(heading); stats.appendChild(rank);
+    while (guideHeading && guideHeading.parentNode === sh && guideHeading !== det) { var next = guideHeading.nextElementSibling; tips.appendChild(guideHeading); guideHeading = next; }
+    tabs.className = "guide-tabs"; tabs.setAttribute("role","tablist");
+    sh.insertBefore(tabs,det); sh.insertBefore(builds,det); builds.appendChild(det); sh.appendChild(skills); sh.appendChild(tips); sh.appendChild(stats);
+    var panels = [builds,skills,tips,stats];
+    ["Сборка","Скиллы","Гайд","Стат."].forEach(function(label,i){var b=document.createElement("button");b.type="button";b.textContent=label;b.setAttribute("role","tab");b.onclick=function(){panels.forEach(function(p,j){p.hidden=i!==j;tabs.children[j].setAttribute("aria-selected",i===j);});};tabs.appendChild(b);});
+    tabs.children[0].click();
+    var fav=document.createElement("button");fav.className="favbtn";fav.type="button";function favLabel(){fav.textContent=favorites.indexOf(h.id)>=0?"★ В избранном":"☆ В избранное";}favLabel();fav.onclick=function(){var i=favorites.indexOf(h.id);if(i>=0)favorites.splice(i,1);else favorites.push(h.id);try{localStorage.setItem("dota_favorites",JSON.stringify(favorites));}catch(e){}favLabel();if(mode==="fav")render();};sh.insertBefore(fav,tabs);
+    skills.textContent="Загружаю способности…";
+    Promise.all([cached("ha2",API+"constants/hero_abilities",864e5),cached("ab2",API+"constants/abilities",864e5)]).then(function(data){
+      if(request!==guideRequest||!dl.open)return;
+      var hero=data[0][h.name]||{}, abilities=data[1];
+      skills.innerHTML="<h3>Способности</h3>"+(hero.abilities||[]).filter(function(k){return abilities[k]&&k!=="generic_hidden";}).map(function(k){var a=abilities[k];return '<div class="vr">'+(a.img?'<img class="ic" alt="" src="'+CDN+esc(a.img)+'">':"")+esc(a.dname||k)+'</div>';}).join("")+"<h3>Таланты</h3>"+(hero.talents||[]).map(function(t){var a=abilities[t.name]||{};return '<div class="vr">'+esc(a.dname||t.name)+'</div>';}).join("")+'<p class="sub">Порядок прокачки пока не доступен.</p>';
+    }).catch(function(){skills.textContent="Не удалось загрузить способности.";});
     $("cl").onclick = function () { dl.close(); };
     if (!dl.open) dl.showModal();
     dl.scrollTop = 0;
@@ -155,6 +174,7 @@
   }
 
   function init() {
+    ["heroes","meta","fav"].forEach(function(m){var b=$("nav"+m);if(b)b.onclick=function(){mode=m;["heroes","meta","fav"].forEach(function(k){$("nav"+k).setAttribute("aria-pressed",k===m);});render();};});
     buildChips();
     $("q").oninput = function () { st.q = this.value.trim().toLowerCase(); render(); };
     $("so").onchange = function () { st.sort = this.value; render(); };
