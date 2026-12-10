@@ -63,7 +63,7 @@
       if (base && base.h[h.id]) { var b = snapGrp(base.h[h.id], g.id); if (b[0] > 100 && s[0] > 100) d = (wr - b[1] / b[0]) * 100; }
       rows.push({ h: h, p: s[0], wr: wr, d: d, low: s[0] < minPick });
     });
-    var so = mode === "meta" ? "wr" : st.sort;
+    var so = st.sort;
     rows.sort(function (a, b) {
       if (so === "pk") return b.p - a.p;
       if (so === "dl" || so === "dd") { var x = a.d === null ? -99 * (so === "dl" ? 1 : -1) : a.d, y = b.d === null ? -99 * (so === "dl" ? 1 : -1) : b.d; return so === "dl" ? y - x : x - y; }
@@ -71,6 +71,27 @@
       return b.wr - a.wr;
     });
     var ls = $("ls"); ls.innerHTML = "";
+    ls.classList.toggle("meta-list", mode === "meta");
+    $("sectionTitle").textContent = mode === "meta" ? "Мета патча" : mode === "fav" ? "Избранные герои" : "Все герои";
+    $("so").hidden = mode === "meta";
+    if (mode === "meta") {
+      var eligible = rows.filter(function(r){return !r.low;});
+      function ranking(title, data, metric) {
+        var section = document.createElement("section"); section.className="meta-card";
+        var head=document.createElement("h2");head.textContent=title;section.appendChild(head);
+        if(!data.length){var empty=document.createElement("p");empty.className="sub";empty.textContent="Недостаточно данных";section.appendChild(empty);}
+        data.slice(0,5).forEach(function(r,i){
+          var b=document.createElement("button");b.type="button";b.className="meta-row";
+          b.innerHTML='<span class="meta-rank">'+(i+1)+'</span><img alt="" src="'+CDN+esc((r.h.img||r.h.icon).split("?")[0])+'"><span class="meta-name">'+esc(r.h.localized_name)+'<small>'+r.p.toLocaleString("ru")+' игр</small></span><strong>'+metric(r)+'</strong>';
+          b.onclick=function(){openHero(r.h);};section.appendChild(b);
+        });ls.appendChild(section);
+      }
+      ranking("Лучший винрейт",eligible.slice().sort(function(a,b){return b.wr-a.wr;}),function(r){return pct(r.wr);});
+      ranking("Самые популярные",eligible.slice().sort(function(a,b){return b.p-a.p;}),function(r){return r.p.toLocaleString("ru");});
+      ranking("Набирают силу",eligible.filter(function(r){return r.d!==null&&r.d>0;}).sort(function(a,b){return b.d-a.d;}),function(r){return "+"+r.d.toFixed(1)+" п.п.";});
+      ranking("Теряют позиции",eligible.filter(function(r){return r.d!==null&&r.d<0;}).sort(function(a,b){return a.d-b.d;}),function(r){return r.d.toFixed(1)+" п.п.";});
+      return;
+    }
     if (!rows.length) { ls.innerHTML = '<p class="note">Ничего не найдено.</p>'; return; }
     rows.forEach(function (r, i) {
       var b = document.createElement("button"); b.type = "button"; b.className = "h"; b.setAttribute("data-a", r.h.primary_attr || "");
