@@ -151,8 +151,8 @@
       var keys=(hero.abilities||[]).filter(function(k){return abilities[k]&&k!=="generic_hidden";});
       var talents=hero.talents||[];
       function talent(t){var a=abilities[t.name]||{};return esc(a.dname||t.name);}
-      var tree=[25,20,15,10].map(function(level){var pair=talents.filter(function(t){return Number(t.level)===level;});return '<div class="talent-row"><div>'+ (pair[0]?talent(pair[0]):"—")+'</div><b>'+level+'</b><div>'+(pair[1]?talent(pair[1]):"—")+'</div></div>';}).join("");
-      skills.innerHTML="<h3>Способности</h3>"+keys.map(function(k){var a=abilities[k];return '<div class="vr">'+(a.img?'<img class="ic" alt="" src="'+CDN+esc(a.img)+'">':"")+esc(a.dname||k)+'</div>';}).join("")+'<h3>Древо талантов</h3><div class="talent-tree">'+tree+'</div><h3>Уровни талантов</h3><div class="level-table">'+[10,15,20,25].map(function(l){return '<div><b>'+l+'</b><span>Открывается выбор одного из двух талантов</span></div>';}).join("")+'</div><h3>Порядок прокачки</h3><div id="skillorder" class="sub">Загрузка статистики профессиональных матчей…</div>';
+      var tree=[25,20,15,10].map(function(level){var pair=talents.filter(function(t){return Number(t.level)===level;});if(pair.length!==2&&talents.length===8)pair=talents.slice((level-10)/5*2,(level-10)/5*2+2);return '<div class="talent-row"><div>'+ (pair[0]?talent(pair[0]):"—")+'</div><b>'+level+'</b><div>'+(pair[1]?talent(pair[1]):"—")+'</div></div>';}).join("");
+      skills.innerHTML="<h3>Способности</h3>"+keys.map(function(k){var a=abilities[k];return '<div class="vr">'+(a.img?'<img class="ic" alt="" src="'+CDN+esc(a.img)+'">':"")+esc(a.dname||k)+'</div>';}).join("")+'<h3>Древо талантов</h3><div class="talent-tree">'+tree+'</div><h3>Порядок прокачки</h3><div id="skillorder" class="sub">Загрузка статистики профессиональных матчей…</div>';
       cached("skillpro"+h.id,API+"heroes/"+h.id+"/matches",6e5).then(function(matches){
         if(request!==guideRequest||!dl.open)return;
         var ids=(matches||[]).slice(0,8);
@@ -166,7 +166,10 @@
           var seq=best.split(",").map(Number);
           return cached("abilityids",API+"constants/ability_ids",864e5).then(function(map){
             if(request!==guideRequest||!dl.open)return;
-            target.innerHTML='<p class="sub">Пример реального порядка изучения из '+sequences.length+' доступных проф. матчей. Номер — очередность изучения, не гарантированный уровень героя.</p><div class="level-table">'+seq.map(function(id,i){var k=map[id],a=abilities[k]||{};return '<div><b>'+(i+1)+'</b>'+(a.img?'<img class="ic" alt="" src="'+CDN+esc(a.img)+'">':'')+'<span>'+esc(a.dname||k||("Способность "+id))+'</span></div>';}).join("")+'</div>';
+            var names=seq.map(function(id){return map[id]||String(id);}), unique=names.filter(function(k,i){return names.indexOf(k)===i;});
+            function label(k){return k==="special_bonus_attributes"?"+2 ко всем атрибутам":(abilities[k]||{}).dname||k;}
+            target.innerHTML='<p class="sub">Очередность изучения в проф. матче, не точный уровень героя.</p>'+[0,8].map(function(offset){var part=names.slice(offset,offset+8);if(!part.length)return "";return '<div style="display:grid;grid-template-columns:minmax(65px,1.5fr) repeat('+part.length+',minmax(0,1fr));gap:4px;align-items:center;margin-bottom:16px"><span></span>'+part.map(function(k,i){return '<b style="text-align:center;font-size:11px">'+(offset+i+1)+'</b>';}).join("")+unique.filter(function(k){return part.indexOf(k)>=0;}).map(function(k){var a=abilities[k]||{};return '<span style="font-size:10px;overflow-wrap:anywhere">'+(a.img?'<img style="width:30px;height:30px" alt="'+esc(label(k))+'" src="'+CDN+esc(a.img)+'">':esc(label(k)))+'</span>'+part.map(function(v){return '<i style="aspect-ratio:1;border-radius:3px;background:'+(v===k?"#c69a51":"#25262c")+'"></i>';}).join("");}).join("")+'</div>';}).join("");
+            [25,20,15,10].forEach(function(level,i){var pair=talents.filter(function(t){return Number(t.level)===level;});if(pair.length!==2&&talents.length===8)pair=talents.slice((level-10)/5*2,(level-10)/5*2+2);pair.forEach(function(t,j){if(names.indexOf(t.name)>=0){var el=skills.querySelectorAll(".talent-row")[i].children[j===0?0:2];el.style.background="#594322";el.style.color="#ffe2a4";}});});
           });
         });
       }).catch(function(){if(request===guideRequest&&dl.open&&$("skillorder"))$("skillorder").textContent="Статистика прокачки недоступна.";});
