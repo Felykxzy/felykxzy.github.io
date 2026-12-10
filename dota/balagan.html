@@ -42,7 +42,7 @@ details.hero>summary:focus-visible{outline:2px solid var(--gold);outline-offset:
 .pairs{margin:0;padding-left:20px}
 a{color:var(--gold)}
 .note{color:var(--mut);font-size:12.5px;margin:18px 0 0}
-</style>
+:root{--bg:#101116;--panel:#191b23;--panel2:#232630;--gold:#e1b77a;--gold-d:#66523c;--head:Rubik,system-ui,sans-serif}html,body{max-width:100%;overflow-x:hidden;touch-action:pan-y pinch-zoom}body{background:var(--bg);padding-bottom:90px}header{border:0;padding-bottom:0}h1{color:var(--ink);text-transform:none;letter-spacing:0}.back,.box,details.hero,.c{border-radius:12px}.box{border:0}.ic{width:76px;height:48px;border:0;border-radius:8px}.nm{font-size:15px}.tg{font-size:11px}.c{border:0;padding:7px 10px}.c.r{color:#e1b77a}.c.s{color:#8fdaa0}.tw{overflow:visible}table{table-layout:fixed;overflow-wrap:anywhere;font-size:12px}th,td{padding:7px 4px}input[type=search]{width:100%;padding:12px;border:1px solid #343641;border-radius:12px;background:var(--panel);color:var(--ink);font:16px Rubik,system-ui;margin-bottom:12px}details[hidden]{display:none}details.hero>summary:after{content:'⌄';color:var(--mut)}details.hero[open]>summary:after{content:'⌃'}.bottomnav{background:#191b23f5;backdrop-filter:blur(16px);position:fixed;bottom:0;left:0;right:0;z-index:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px 8px max(8px,env(safe-area-inset-bottom));border-top:1px solid #343641}.bottomnav button,.bottomnav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:transparent;color:#a3a5b1;border:0;border-radius:12px;padding:7px 2px;font:500 11px Rubik,system-ui,sans-serif;text-decoration:none;min-height:54px}.bottomnav svg{width:23px;height:23px}.bottomnav [aria-pressed=true],.bottomnav [aria-current=page]{background:#302b25;color:#e1b77a}</style>
 </head>
 <body>
 <div class="wrap">
@@ -58,7 +58,7 @@ a{color:var(--gold)}
 
 <h2>Что собирать на героя</h2>
 <p class="meta">Герои идут по силе по данным гайдов. Нажмите на героя, чтобы увидеть сборку. Названия предметов даны как в игре, по-английски.</p>
-<div id="heroes"></div>
+<input id="heroSearch" type="search" placeholder="Найти героя…" aria-label="Найти героя"><div id="heroes"></div><p id="empty" class="meta" hidden>Герой не найден.</p>
 
 <h2>Сильные пары</h2>
 <div class="box"><ul class="pairs">
@@ -131,7 +131,7 @@ a{color:var(--gold)}
   }
   var root = document.getElementById("heroes");
   H.forEach(function (h, i) {
-    var d = el("details", "hero"); if (i === 0) d.open = true;
+    var d = el("details", "hero"); d.dataset.name = h.n.toLowerCase();
     var s = el("summary"), im = el("img", "ic"); im.alt = ""; im.loading = "lazy"; im.src = IMG + h.k + ".png"; im.onerror = function () { im.style.visibility = "hidden"; };
     s.appendChild(im); s.appendChild(el("span", "nm", h.n)); s.appendChild(el("span", "tg", h.t)); d.appendChild(s);
     var b = el("div", "in");
@@ -141,9 +141,10 @@ a{color:var(--gold)}
     if (h.x) { var n = el("p", "meta", h.x); n.style.marginTop = "12px"; b.appendChild(n); }
     d.appendChild(b); root.appendChild(d);
   });
+  document.getElementById("heroSearch").addEventListener("input",function(){var q=this.value.trim().toLowerCase(), count=0;root.querySelectorAll("details").forEach(function(d){d.hidden=!d.dataset.name.includes(q);if(!d.hidden)count++;});document.getElementById("empty").hidden=count>0;});
   var tb = document.querySelector("#rel tbody");
   RL.forEach(function (r) { var tr = el("tr"); r.forEach(function (c) { tr.appendChild(el("td", "", c)); }); tb.appendChild(tr); });
 })();
 </script>
-</body>
+<nav class="bottomnav" aria-label="Разделы"><a href="./"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5"/></svg><span>Герои</span></a><a href="./?section=meta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg><span>Мета</span></a><a href="balagan.html" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 15 15m-3 0 3-3m0 3 3 3M21 3 6 18m3 0-3-3m0 3-3 3"/></svg><span>Балаган</span></a><a href="./?section=fav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg><span>Избранное</span></a></nav></body>
 </html>
