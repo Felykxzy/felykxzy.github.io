@@ -83,6 +83,20 @@ h3::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--go
 .sk{height:64px;background:linear-gradient(90deg,#13131b,#1f1f2c,#13131b);background-size:200% 100%;animation:sk 1.2s linear infinite;clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px))}
 @keyframes sk{to{background-position:-200% 0}}
 @media(prefers-reduced-motion:reduce){.sk{animation:none}.h,.chip{transition:none}}
+
+.hero-banner{position:relative;isolation:isolate;overflow:hidden;border-radius:18px;min-height:220px;aspect-ratio:16/9;background:var(--panel2)}
+.hero-banner img{position:absolute;width:100%;height:100%;object-fit:cover;inset:0;z-index:-2}
+.hero-banner:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#0f0f16 0%,transparent 75%);z-index:-1}
+.hero-name{position:absolute;bottom:14px;left:16px;font:700 clamp(28px,7vw,48px)/1 var(--head);color:var(--gold);text-transform:uppercase;text-shadow:0 2px 8px #000}
+.hero-banner .x{position:absolute;top:12px;left:12px;border-radius:50%;clip-path:none;background:#09090ed9}
+.hero-roles{color:var(--mut);margin:10px 0}
+.hero-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;border:1px solid #393039;border-radius:14px;overflow:hidden;background:#393039}
+.hero-stats>div{background:var(--panel2);text-align:center;padding:12px 4px}
+.hero-stats strong{display:block;color:var(--gold);font:700 clamp(17px,5vw,27px) var(--head)}
+.hero-stats small{display:block;color:var(--mut);font-size:11px}
+.guide-stages{display:grid;gap:8px}.guide-stages section{padding:12px 14px;background:var(--panel2);border-radius:12px;border-left:2px solid var(--gold-d)}
+.guide-stages b{color:var(--gold)}.guide-stages p{margin:5px 0 0}
+@media(max-width:699px){dialog{width:100%;height:100dvh;max-height:100dvh;max-width:100%;margin:0;border:0}.sheet{padding-top:max(14px,env(safe-area-inset-top))}}
 </style>
 </head>
 <body>
@@ -97,6 +111,6 @@ h3::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--go
 <p class="note">Данные: OpenDota (обычные игры). Герои с малым числом матчей не попадают в верх списка, чтобы цифры не врали.</p>
 </div>
 <dialog id="dl"><div class="sheet" id="sh"></div></dialog>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
