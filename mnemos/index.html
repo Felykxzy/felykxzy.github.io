@@ -1,39 +1,138 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080b17"><title>MNEMOS — AI Memory Universe</title><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'"><style>:root{color-scheme:dark;--bg:#080b16;--panel:#0d1222;--line:#252c43;--muted:#8993ab;--txt:#ecf0ff;--purple:#a494ff}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;font-size:14px}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}.app{min-height:100vh;display:grid;grid-template-columns:248px minmax(0,1fr)}.sidebar{display:flex;flex-direction:column;border-right:1px solid #20273c;background:#0b1020;padding:29px 17px;min-height:100vh}.brand{display:flex;align-items:center;gap:12px;padding:3px 12px 42px;font-size:22px;font-weight:850;letter-spacing:2px}.brand small{display:block;font-size:9px;color:#7e8ba6;letter-spacing:2.5px;margin-top:3px}.brandmark{width:37px;height:37px;background:linear-gradient(135deg,#9b8aff,#4e88ff);border-radius:12px;display:grid;place-items:center;font-size:27px;box-shadow:0 0 28px #7462fe55}.nav{display:grid;gap:8px}.navitem{width:100%;border:1px solid transparent;text-align:left;color:#9ba5bc;background:transparent;border-radius:11px;padding:13px 12px;font-size:13px}.navitem span{font-size:20px;display:inline-block;width:31px;vertical-align:-2px}.navitem:hover,.navitem.active{background:#262342;color:#e2ddff;border-color:#51477c}.sidebarbottom{margin-top:auto;padding:30px 9px 0}.caption,.eyebrow{font-size:10px;letter-spacing:2px;font-weight:750;color:#828eac}.providerline{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:13px}.providerline i{display:block;width:8px;height:8px;border-radius:50%;background:#555e71}.providerline i.on{background:#5ce0a5;box-shadow:0 0 10px #5ce0a5}.providerline small{margin-left:auto;color:#808ba4;font-size:10px}.localnote{border-top:1px solid #232b41;margin-top:26px;padding-top:20px;color:#8894ad;font-size:11px}main{min-width:0;padding:30px clamp(18px,4.6vw,70px) 60px;max-height:100vh;overflow:auto}header{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:28px}header h1{font-size:22px;letter-spacing:-.5px;margin:7px 0 0}.topright{display:flex;align-items:center;gap:10px;color:#99a5c1;font-size:10px;letter-spacing:1px;font-weight:700}.pulse{display:inline-block;width:7px;height:7px;background:#8ce5bd;border-radius:50%;box-shadow:0 0 12px #80eab2}.outline,.primary{border-radius:10px;padding:11px 17px;border:1px solid #3c4560;background:transparent;color:#eef0fa;font-weight:650}.primary{background:linear-gradient(125deg,#7666ef,#5d81ec);border:1px solid #8278ed}.outline:hover,.primary:hover{filter:brightness(1.17)}.compact{font-size:12px;padding:9px 12px}.full{width:100%}.page{display:none}.page.show{display:block}.hero{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:25px}.hero h2,.council-intro h2{font-size:clamp(30px,3.4vw,51px);line-height:1.11;letter-spacing:-2px;margin:12px 0}.hero em,.council-intro em{font-style:normal;background:linear-gradient(90deg,#9f90ff,#5aa6fa);color:transparent;background-clip:text}.hero p,.council-intro p,.panelhead p{color:var(--muted);line-height:1.6;max-width:510px}.statrow{display:flex;gap:32px;padding-bottom:7px}.statrow b{display:block;font-size:26px}.statrow small{display:block;color:#7e89a4;font-size:9px;letter-spacing:1px;margin-top:5px}.visualwrap{height:clamp(350px,51vh,610px);border:1px solid #31334c;border-radius:17px;position:relative;overflow:hidden;background:radial-gradient(ellipse at center,#16153c 0%,#0c1023 48%,#070b16 95%)}#galaxy{display:block;width:100%;height:100%;touch-action:none}.visual-top,.visual-bottom{position:absolute;color:#95a1bd;font-size:10px;letter-spacing:1px;pointer-events:none}.visual-top{top:20px;left:20px;right:20px;display:flex;justify-content:space-between}.visual-top .pulse{margin-right:9px}.visual-bottom{bottom:17px;left:20px}.graph-tooltip{position:absolute;right:22px;top:55px;max-width:260px;background:#171d32ee;border:1px solid #4c547d;border-radius:12px;padding:13px;line-height:1.4;pointer-events:none}.graph-tooltip strong{display:block;margin-bottom:7px}.graph-tooltip small{color:#aab4cd}.hidden{display:none!important}.hint{padding:16px 0;color:#68758f;font-size:12px}.chat-layout{height:calc(100vh - 175px);min-height:475px;display:grid;grid-template-columns:215px 1fr;border:1px solid var(--line);border-radius:16px;overflow:hidden}.chat-side{padding:15px;background:#0e1425;border-right:1px solid var(--line);overflow:auto}.spaced{margin:27px 0 13px}.chat-link{padding:12px;border-radius:9px;color:#acb6c9;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:pointer}.chat-link:hover{background:#222c43}.chat-main{display:flex;flex-direction:column;min-width:0;min-height:0}.chat-header{border-bottom:1px solid var(--line);padding:14px 21px;display:flex;justify-content:space-between;align-items:center;gap:12px}.chat-header strong{font-size:13px}select,.search,input,textarea{border-radius:10px;background:#111a2c;border:1px solid #343c56;color:#edf1ff;padding:11px 13px;outline:none}textarea:focus,input:focus,select:focus{border-color:#8175ea}textarea{resize:vertical}.messages{padding:25px;flex:1;overflow-y:auto}.empty{text-align:center;color:#8794b2;margin:11vh auto 0;max-width:370px}.empty h3{font-size:25px;color:#e5eafa}.bigicon{font-size:48px;color:#9587fa}.msg{max-width:85%;margin:0 0 18px;border:1px solid #28344b;padding:14px 16px;border-radius:14px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.msg.user{background:#242449;border-color:#39366a;margin-left:auto}.msg.assistant{background:#111a2b}.msg .who{display:block;font-size:10px;letter-spacing:1px;color:#a59bff;margin-bottom:8px;font-weight:bold}.composer{border-top:1px solid var(--line);padding:15px;display:flex;align-items:end;gap:12px}.composer textarea{flex:1;min-width:0;max-height:180px}.council-intro{margin:8px 0 30px}.councilform{display:flex;gap:12px;align-items:end;margin-bottom:26px}.councilform textarea{flex:1;min-width:0}.councilgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.councilgrid article,.importcard{background:#101728;border:1px solid #293249;border-radius:14px;min-height:245px;padding:21px}.modeltitle{font-size:17px;font-weight:750;border-bottom:1px solid #2a334d;padding-bottom:16px}.green{color:#5ae3b6!important}.peach{color:#e9a98a!important}.blue{color:#8faeff!important}.modelbody{padding-top:18px;color:#b0bad0;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}.panelhead{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:23px}.panelhead h2{font-size:29px;margin:0}.search{width:100%;margin-bottom:21px}.memorygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:14px}.memorycard{padding:20px;border:1px solid #2d3750;border-radius:13px;background:#11182a}.memorycard .source{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:#998cff}.memorycard h3{font-size:16px;line-height:1.35}.memorycard p{line-height:1.5;color:#9faac0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}.memorycard .cardfoot{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#71809c;margin-top:15px}.deletebtn{border:none;background:transparent;color:#dc849b}.importgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.importcard{min-height:180px}.importicon{font-size:29px}.importcard p{color:#9aa6be;line-height:1.5}.importcard code{color:#cabaff}.dropzone{margin-top:22px;padding:34px;border:1px dashed #656394;border-radius:15px;background:#14182b;text-align:center}.dropzone h3{font-size:20px}.dropzone p{color:#8f9ab5}.dropzone input,.dropzone select{display:block;max-width:390px;width:100%;margin:14px auto;text-align:left}.dropzone button{margin:10px}dialog{background:#11182a;border:1px solid #4e5178;color:#edf0ff;border-radius:16px;max-width:min(520px,92vw);width:100%;padding:23px}dialog::backdrop{background:#030511bc}dialog label{display:block;color:#a6b1c7;font-size:13px;margin:20px 0}dialog label input,dialog label textarea{display:block;width:100%;margin-top:8px}.dialoghead,.dialogfoot{display:flex;justify-content:space-between;align-items:center;gap:10px}.dialoghead h3{font-size:20px;margin:0}.x{background:none;border:0;color:#abb5ca}.toast{position:fixed;bottom:24px;right:24px;padding:13px 21px;border:1px solid #7369c7;border-radius:10px;background:#202344;color:#fff;max-width:400px;z-index:100}@media(max-width:850px){.app{grid-template-columns:1fr}.sidebar{min-height:auto;padding:12px;display:block;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 5px 12px;font-size:16px}.brandmark{width:30px;height:30px}.nav{display:flex;overflow-x:auto;padding-bottom:4px;gap:4px}.navitem{white-space:nowrap;width:auto;font-size:11px;padding:9px}.navitem span{width:21px;font-size:15px}.sidebarbottom{display:none}main{max-height:none;overflow:visible;padding:22px 16px}header{margin-bottom:22px}.topright{font-size:0}.hero h2,.council-intro h2{font-size:37px}.hero{align-items:start}.statrow{display:none}.councilgrid,.importgrid{grid-template-columns:1fr}.councilgrid article{min-height:100px}.chat-layout{grid-template-columns:1fr;height:70vh}.chat-side{display:none}.composer{padding:10px}.composer button{font-size:11px;padding:11px}.councilform{display:block}.councilform textarea{width:100%;margin-bottom:10px}.visualwrap{height:430px}.panelhead h2{font-size:24px}}
 
 #page-chat{max-width:850px}#page-chat textarea{display:block;width:100%;margin:14px 0}#page-chat article{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}a{color:#bcafff}p{line-height:1.6;color:#adb7d0}.memorycard h3,pre{overflow-wrap:anywhere;white-space:pre-wrap}pre{max-height:45vh;overflow:auto;font:inherit;line-height:1.5}.memorycard button{font-size:12px}.nav{scrollbar-width:thin}.visual-bottom{letter-spacing:0}#graph-label{letter-spacing:0}.hero h2{margin-top:0}.hero p{margin-bottom:0}.visualwrap{background:radial-gradient(ellipse at center,#1c1946,#090e21 68%,#060913)}@media(max-width:850px){input,textarea,select{font-size:16px}.nav{flex-wrap:wrap}.brand{padding-bottom:6px}.navitem{padding:6px}.hero h2{font-size:28px}.hero{margin-bottom:14px}header{padding-bottom:12px;margin-bottom:14px}.eyebrow,.topright .pulse{display:none}header h1{font-size:17px}.visualwrap{height:48svh}.visual-top{left:10px;right:10px;font-size:9px}.compact{white-space:nowrap}.panelhead{flex-wrap:wrap}main{padding-top:12px}.dropzone{padding:15px}}
+body,.sidebar,main{background:#030405;color:#eee;font-family:ui-monospace,Consolas,monospace}
+.app{grid-template-columns:190px minmax(0,1fr)}.sidebar{border-color:#26272a;padding:22px 10px}.brand{padding:0 5px 36px;font-size:19px}.brandmark{background:none;box-shadow:none;font-weight:400}.brand small{letter-spacing:1px}
+.navitem,.outline,.primary,select,input,textarea,.memorycard,.dropzone,dialog,#page-chat article{background:#090a0c;border:1px solid #2c2d33;border-radius:4px;color:#eee}
+.navitem{border:0;background:none;padding:10px 5px;font-size:12px}.navitem span{color:#82f8bf;width:23px}.navitem:nth-child(2) span{color:#f57aa6}.navitem:nth-child(3) span{color:#b696fa}.navitem:nth-child(4) span{color:#69cffd}.navitem:hover,.navitem.active,.mode.active,.primary{background:#17191b;color:#fff;border-color:#444}
+.sidebarbottom,.hint{font-size:11px;line-height:1.6;color:#91969f}
+main{padding:20px 24px}header{margin:0 0 20px;border:none;padding:0}header h1{font-size:19px;margin:0}.eyebrow{display:none}
+#page-universe.show{display:flex;flex-direction:column;height:calc(100dvh - 98px);min-height:420px}
+#stage{flex:1;min-height:250px;position:relative}#galaxy{position:absolute;inset:0}
+#legend{position:absolute;top:6px;left:0;font-size:11px;color:#c0c5cc;pointer-events:none;line-height:2.4}
+#legend i{display:inline-block;width:6px;height:6px;margin-right:8px}
+.bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.bar button{padding:8px 10px;font:12px monospace;cursor:pointer;color:#aaa;background:transparent;border:1px solid #26272a;border-radius:2px}
+.bar button.active{color:white;border-bottom-color:#76fbd2}
+#graph-label{margin-right:auto;font-size:12px;color:#cdd1db}#intro{font-size:11px;color:#a7abb1;margin:10px 0 0}
+#dropzone{max-width:760px;margin:20px auto;text-align:left;padding:18px}#dropzone textarea{width:100%}#dropzone input,#dropzone select{max-width:none}
+#dropzone button{margin:12px 0}#import-result{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:850px){.app{display:block}.sidebar{padding:9px 12px}.brand{padding:0 0 6px}.brandmark{height:22px}.brand small{display:none}.nav{gap:5px;flex-wrap:nowrap}.navitem{padding:6px;flex:none;font-size:11px}.navitem span{width:16px}.sidebarbottom{display:none}main{padding:10px 12px}header{margin-bottom:12px}header h1{font-size:16px}#page-universe.show{height:calc(100dvh - 158px)}.bar button{padding:7px;font-size:11px}#legend{display:none}#graph-label{font-size:10px}.topright{gap:3px}.compact{padding:8px}.bar{gap:4px}}
 </style></head><body>
 <div class="app"><aside class="sidebar"><div class="brand"><div class="brandmark">◈</div><div>MNEMOS<small>AI MEMORY UNIVERSE</small></div></div><div class="nav">
-<button class="navitem active" data-tab="universe"><span>✧</span> Вселенная памяти</button><button class="navitem" data-tab="chat"><span>◉</span> Единый чат</button><button class="navitem" data-tab="council"><span>⬡</span> AI Council</button><button class="navitem" data-tab="memories"><span>▦</span> Библиотека памяти</button><button class="navitem" data-tab="import"><span>↥</span> Импорт истории</button></div>
+<button class="navitem active" data-tab="universe"><span>✧</span> Карта памяти</button><button class="navitem" data-tab="chat"><span>◉</span> Чат</button><button class="navitem" data-tab="council"><span>⬡</span> AI Council</button><button class="navitem" data-tab="memories"><span>▦</span> Записи</button><button class="navitem" data-tab="import"><span>↥</span> Импорт</button></div>
 <div class="sidebarbottom">Хранилище браузера<br><small>Без синхронизации устройств</small></div></aside>
-<main><header><div><span class="eyebrow">PERSONAL INTELLIGENCE / WEB 1.1</span><h1 id="page-title">Вселенная памяти</h1></div><div class="topright"><span class="pulse"></span><span>LOCAL FIRST</span><button class="outline compact" id="new-memory">+ Воспоминание</button></div></header>
-<section class="page show" id="page-universe"><div class="hero"><div><h2>Карта <em>воспоминаний</em></h2><p id="intro">Выбери точку, чтобы прочитать запись.</p></div><div class="statrow"><div><b id="memory-count">0</b><small>ЗАПИСЕЙ</small></div></div></div><div class="visualwrap"><canvas id="galaxy"></canvas><div class="visual-top"><span><span class="pulse"></span> MEMORY GRAPH</span><span id="graph-label">Загрузка...</span></div><div class="visual-bottom">Вращай пальцем · Нажми на точку</div><div id="graph-tooltip" class="graph-tooltip hidden"></div></div><div class="hint">Здесь видны до 350 последних записей. Линии связывают общие слова. Данные остаются в этом браузере. Сохрани копию в библиотеке перед очисткой данных сайта.</div></section>
+<main><header><div><span class="eyebrow">PERSONAL INTELLIGENCE / WEB 1.1</span><h1 id="page-title">Карта памяти</h1></div><div class="topright"><span class="pulse"></span><span>LOCAL FIRST</span><button class="outline compact" id="new-memory">+ Воспоминание</button></div></header>
+<section class="page show" id="page-universe"><div class="bar"><span id="graph-label">Загрузка…</span><button id="pause">Пауза</button><button id="reset">Сброс</button><button id="bring">↓ Импорт</button></div>
+<div id="stage"><canvas id="galaxy"></canvas><div id="legend"></div></div>
+<div class="bar"><button class="mode active">Мозг</button><button class="mode">Планета</button><button class="mode">Галактика</button><button id="minus">−</button><button id="plus">+</button></div>
+<p id="intro"></p></section>
 <section class="page" id="page-chat">
 <p>Ручной режим · Скопируй текст, открой выбранный сервис и вставь запрос. Сюда можно вернуть ответ. Перед отправкой проверь личные данные.</p>
 <select id="model"><option>ChatGPT</option><option>Claude</option><option>Gemini</option></select>
 <textarea id="question" rows="5" placeholder="Вопрос и контекст из библиотеки"></textarea>
 <button class="primary" id="copy">Скопировать запрос</button>
 <div id="answers"></div><button class="outline" id="saveAnswers">Сохранить диалог в память</button>
-</section><section class="page" id="page-memories"><div class="panelhead"><div><h2>Библиотека памяти</h2><p>Все сохранённые факты и импортированные разговоры доступны для поиска.</p></div><button class="outline" id="backup">Экспорт JSON</button></div><input id="memory-search" class="search" placeholder="⌕ Поиск по воспоминаниям..."><div id="memory-grid" class="memorygrid"></div></section>
-<section class="page" id="page-import"><div class="panelhead"><div><h2>Импорт истории</h2><p>Перенеси свои разговоры в общую базу. Файлы обрабатываются в этом браузере.</p></div></div><p>Поддерживаются conversations.json из ChatGPT, диалоги Claude с chat_messages и JSON с полями title и content. Для Gemini нужен совместимый JSON.</p><div class="dropzone"<div class="dropzone" id="dropzone"><div class="bigicon">↥</div><h3>Выбери JSON-файл</h3><p>Максимум 18 МБ за один импорт. ZIP распакуй предварительно.</p><input type="file" id="import-file" accept=".json,application/json"><select id="import-source"><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="other">Другой JSON</option></select><button class="primary" id="import-button">Импортировать</button><p id="import-result"></p></div><div class="hint">Импорт создаёт записи памяти из диалогов, а не автоматически извлекает из них проверенные факты. Прежде чем использовать их как знания, проверь содержимое.</div></section>
+</section><section class="page" id="page-memories"><div class="panelhead"><div><h2>Записи</h2><p>Все сохранённые факты и импортированные разговоры доступны для поиска.</p></div><button class="outline" id="backup">Экспорт JSON</button></div><input id="memory-search" class="search" placeholder="⌕ Поиск по воспоминаниям..."><div id="memory-grid" class="memorygrid"></div></section>
+<section class="page" id="page-import"><div id="dropzone" class="dropzone"><h3>Перенести память</h3>
+<p>Вставь скопированные воспоминания или выбери файл JSON / TXT до 50 МБ. Для ChatGPT подойдут conversations.json и memories.json, для Claude — беседы с chat_messages. Для Gemini можно вставить текст или JSON с полями title и content.</p>
+<p>Каждая строка текста станет записью. Данные хранятся в браузере на этом домене. Убери секреты перед импортом. Автосинхронизации нет.</p>
+<select id="import-source"><option>ChatGPT</option><option>Claude</option><option>Gemini</option><option>MNEMOS</option></select>
+<textarea id="paste" rows="5" placeholder="Вставь текст памяти сюда"></textarea>
+<input type="file" id="import-file" accept=".txt,.json,text/plain,application/json">
+<button class="outline" id="preview">Проверить записи</button>
+<p id="import-result"></p><button hidden class="primary" id="import-button">Добавить на карту</button></div></section>
 </main></div>
 <dialog id="memory-dialog"><form method="dialog" id="memory-form"><div class="dialoghead"><h3>Новое воспоминание</h3><button formnovalidate value="cancel" class="x">✕</button></div><label>Название<input id="memory-title" required maxlength="180" placeholder="Название идеи или проекта"></label><label>Содержание<textarea id="memory-content" required rows="6" placeholder="Что важно запомнить?"></textarea></label><div class="dialogfoot"><button formnovalidate value="cancel" class="outline">Отмена</button><button id="save-memory" value="save" class="primary">Сохранить</button></div></form></dialog><div id="toast" class="toast hidden"></div>
 <dialog id="detail"><button class="outline" id="closeDetail">Закрыть</button><pre></pre><button class="primary">Добавить в запрос</button></dialog><script type="module">const $=s=>document.querySelector(s);
 const state={memories:[],chatId:null,busy:false,graph:null};
-const titles={universe:'Вселенная памяти',chat:'Единый чат',council:'AI Council',memories:'Библиотека памяти',import:'Импорт истории'};
+const titles={universe:'Карта памяти',chat:'Чат',council:'AI Council',memories:'Записи',import:'Импорт'};
 function toast(s){const e=$('#toast');e.textContent=s;e.classList.remove('hidden');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>e.classList.add('hidden'),4800)}
-function go(tab){council=tab==='council';if(council||tab==='chat')models();let selected=tab;if(council)tab='chat';document.querySelectorAll('.page').forEach(p=>p.classList.toggle('show',p.id==='page-'+tab));document.querySelectorAll('.navitem').forEach(b=>b.classList.toggle('active',b.dataset.tab===selected));$('#page-title').textContent=titles[selected];if(tab==='universe')requestAnimationFrame(()=>state.graph?.resize());if(tab==='memories')loadMemories();}
+function go(tab){council=tab==='council';if(council||tab==='chat')models();let selected=tab;if(council)tab='chat';document.querySelectorAll('.page').forEach(p=>p.classList.toggle('show',p.id==='page-'+tab));document.querySelectorAll('.navitem').forEach(b=>b.classList.toggle('active',b.dataset.tab===selected));$('#page-title').textContent=titles[selected];document.querySelector('main').scrollTop=0;window.scrollTo(0,0);if(tab==='universe')requestAnimationFrame(()=>state.graph?.resize());if(tab==='memories')loadMemories();}
 document.querySelectorAll('.navitem').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-class MemoryGraph{
- constructor(canvas){this.canvas=canvas;this.ctx=canvas.getContext('2d');this.points=[];this.links=[];this.rot=0;this.zoom=1;this.drag=false;this.mx=0;this.my=0;this.selected=-1;this.frame=0;this.resize();window.addEventListener('resize',()=>this.resize());canvas.addEventListener('pointerdown',e=>{this.drag=true;this.moved=0;this.mx=e.clientX;this.my=e.clientY;canvas.setPointerCapture(e.pointerId)});canvas.addEventListener('pointermove',e=>{if(this.drag){let delta=e.clientX-this.mx;this.rot+=delta*.008;this.moved+=Math.abs(delta)+Math.abs(e.clientY-this.my);this.mx=e.clientX;this.my=e.clientY}});canvas.addEventListener('pointerup',e=>{this.drag=false;if(this.moved<6)this.pick(e)});canvas.addEventListener('wheel',e=>{e.preventDefault();this.zoom=Math.max(.45,Math.min(3.8,this.zoom-e.deltaY*.001))},{passive:false});this.tick()}
- resize(){let r=this.canvas.getBoundingClientRect();this.w=r.width||800;this.h=r.height||450;let d=Math.min(devicePixelRatio||1,2);this.canvas.width=this.w*d;this.canvas.height=this.h*d;this.ctx.setTransform(d,0,0,d,0,0)}
- setData(items){let list=items.slice(0,350);this.demo=!list.length;if(this.demo)list=demo;this.points=list.map((m,i)=>{let h=this.hash(m.title),a=i*2.399963,p=Math.acos(1-2*(i+.5)/Math.max(1,list.length)),r=list.length===1?0:Math.min(this.w*.38,this.h*.44)*(0.54+0.46*(h%101)/100);return{x:Math.sin(p)*Math.cos(a)*r,y:Math.cos(p)*r*.74,z:Math.sin(p)*Math.sin(a)*r,m,color:['#ae96ff','#70b5ff','#61e7ca','#eaa48e'][h%4]}});this.selected=-1;this.links=[];let seen=new Map;this.points.forEach(({m},i)=>{let neighbors=new Set;for(let word of new Set((m.title+" "+m.content.slice(0,600)).toLowerCase().match(/[а-яёіїєa-z0-9]{5,}/gu)||[])){if(seen.has(word)&&neighbors.size<3)neighbors.add(seen.get(word));seen.set(word,i)}for(let j of neighbors)this.links.push([i,j])})}
- hash(s){let h=0;for(let c of s)h=(Math.imul(h,31)+c.charCodeAt(0))|0;return Math.abs(h)}
- project(p){let a=this.rot,c=Math.cos(a),s=Math.sin(a),x=p.x*c-p.z*s,z=p.x*s+p.z*c,scale=this.zoom*(530/(600+z));return{x:this.w/2+x*scale,y:this.h/2+p.y*scale,z,scale}}
- pick(e){const rect=this.canvas.getBoundingClientRect();let x=e.clientX-rect.left,y=e.clientY-rect.top;let best=-1,dist=20;this.points.forEach((p,i)=>{let d=this.project(p),dd=Math.hypot(d.x-x,d.y-y);if(dd<dist){dist=dd;best=i}});this.selected=best;let t=$('#graph-tooltip');if(best<0){t.classList.add('hidden');return}if(this.demo){openMemory();return}view(this.points[best].m)}
- tick(){requestAnimationFrame(()=>this.tick());if(!this.canvas.clientWidth||document.hidden)return;if(!this.drag)this.rot+=.0014;const ctx=this.ctx;ctx.clearRect(0,0,this.w,this.h);let stars=120;for(let i=0;i<stars;i++){let x=(Math.abs(Math.sin(i*54.7))*8765%1)*this.w,y=(Math.abs(Math.sin(i*68.3))*7632%1)*this.h;ctx.fillStyle='#7784bd44';ctx.fillRect(x,y,1.3,1.3)}const projected=this.points.map((p,i)=>({...this.project(p),p,i}));ctx.lineWidth=.85;ctx.strokeStyle='#9499ff58';ctx.beginPath();for(let [i,j] of this.links){let a=projected[i],b=projected[j];ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)}ctx.stroke();projected.sort((a,b)=>b.z-a.z);for(let d of projected){let glow=d.i===this.selected?14:8;ctx.beginPath();ctx.fillStyle=d.p.color+'1d';ctx.arc(d.x,d.y,glow*d.scale*1.4+2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.fillStyle=d.p.color;ctx.arc(d.x,d.y,Math.max(1.7,3.3*d.scale),0,Math.PI*2);ctx.fill()}if(!this.points.length){ctx.fillStyle='#8896bd';ctx.textAlign='center';ctx.font='15px system-ui';ctx.fillText('Добавь воспоминания, чтобы зажечь вселенную',this.w/2,this.h/2)}}
+const demo=['Звёзды','Горы','Гитара','Письма','Эскизы','Дороги','Кино','Сны','Книги','Океан','Город','Звуки'].map((title,i)=>({title,content:'Пример • '+title,source:'Демо'}))
+const colors=['#6fffc3','#ff78a9','#ad92ff','#65dfff','#ffbc68','#fff277','#8aafff']
+let seed=28
+const rand=()=> (seed=seed*16807%2147483647)/2147483647
+function shape(i,n,mode){
+ if(n===1)return [0,0,0];let a=i*2.39996323,b=1-2*(i+.5)/n,r=Math.sqrt(1-b*b),x=r*Math.cos(a),z=r*Math.sin(a)
+ if(mode===1)return [x,b,z]
+ if(mode===2){let t=Math.sqrt((i+1)/n),w=4*t+i%4*Math.PI/2+.16*Math.sin(i*7.1);return [1.2*t*Math.cos(w),.44*t*Math.sin(w)+.06*Math.sin(a),t*Math.sin(w)]}
+ let fold=1+.055*Math.sin(13*x+3*Math.sin(4*b))*Math.cos(12*b+4*z)+.028*Math.cos(23*z+3*x)
+ return [x*1.14*fold,(b*.8+.07*x+.17*Math.exp(-10*(x+.25)**2)*Math.max(0,b)*-1+.11*Math.exp(-35*z*z)*Math.max(0,-b))*fold,(z*.79+Math.sign(z)*.04)*fold]
 }
-const demo=Array.from({length:145},(_,i)=>({title:['Музыка','Путешествия','Заметки','Дизайн','Космос'][i%5]+' '+i,content:'Группа'+(i%13)}))
+class MemoryGraph{
+ constructor(canvas){
+ this.canvas=canvas;this.ctx=canvas.getContext('2d');this.mode=0;this.reset();this.items=[];this.hits=[];this.dots=[]
+ let pointers=new Map,travel=0,last=0
+ let distance=()=>{let [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y)}
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e);travel=0;if(pointers.size===2){last=distance();travel=100}}
+ canvas.onpointermove=e=>{
+ let p=pointers.get(e.pointerId);if(!p)return
+ let dx=e.x-p.x,dy=e.y-p.y;travel+=Math.hypot(dx,dy);pointers.set(e.pointerId,e)
+ if(pointers.size===2){let d=distance();this.scale(d/Math.max(last,1));last=d}
+ else{this.yaw+=dx*.008;this.pitch+=dy*.008}
+ this.hold=performance.now()+2500
+ }
+ canvas.onpointercancel=e=>pointers.delete(e.pointerId)
+ canvas.onpointerup=e=>{pointers.delete(e.pointerId);if(travel>6)return
+ let rect=canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top
+ let hit=this.hits.slice().reverse().find(p=>Math.hypot(p.x-x,p.y-y)<15||p.box&&x>=p.box[0]&&x<=p.box[1]&&Math.abs(y-p.box[2])<12)
+ if(hit)this.demo?go('import'):view(hit.m)}
+ canvas.onwheel=e=>{e.preventDefault();this.scale(Math.exp(-e.deltaY*.001))}
+ this.resize()
+ let frame=t=>{requestAnimationFrame(frame);if(!canvas.clientWidth||document.hidden||t-this.prev<25)return
+ if(!pointers.size&&!this.paused&&t>this.hold)this.yaw+=Math.min(48,t-this.prev)*.00009
+ this.prev=t;this.draw()}
+ this.prev=0;this.hold=0;requestAnimationFrame(frame)
+ }
+ reset(){this.pitch=-.24;this.yaw=-.4;this.zoom=1}
+ scale(k){this.zoom=Math.max(.48,Math.min(4,k*this.zoom))}
+ resize(){let c=this.canvas,d=Math.min(devicePixelRatio,2);this.w=c.clientWidth;this.h=c.clientHeight;c.width=this.w*d;c.height=this.h*d;this.ctx.setTransform(d,0,0,d,0,0)}
+ setData(items){
+ this.demo=!items.length;this.items=this.demo?demo:items.slice(0,1200)
+ seed=28
+ let n=this.w<650?3700:7500
+ this.dots=Array.from({length:n},(_,i)=>{let p=shape(i,n,this.mode),k=rand()<.78?.96+.06*rand():rand()**.38;return [...p.map(v=>v*k),rand()]})
+ let sources=Array.from(new Set(this.items.map(m=>m.source)));this.nodes=this.items.map((m,i)=>({m,p:shape(i,this.items.length,this.mode),col:colors[sources.length===1?i%7:Math.max(0,sources.indexOf(m.source))%7]}))
+ 
+ let words=new Map;this.edges=[]
+ this.nodes.forEach(({m},i)=>{let set=new Set
+ for(let w of (m.title+' '+m.content.slice(0,280)).toLowerCase().match(/[а-яёіїєa-z0-9]{5,}/gu)||[]){if(words.has(w)&&words.get(w)!==i&&set.size<2)set.add(words.get(w));words.set(w,i)}
+ for(let j of set)this.edges.push([i,j])})
+ }
+ draw(){
+ let c=this.ctx,W=this.w,H=this.h,R=Math.min(W*.37,H*.4)*this.zoom,A=Math.cos(this.yaw),B=Math.sin(this.yaw),C=Math.cos(this.pitch),D=Math.sin(this.pitch)
+ c.clearRect(0,0,W,H)
+ let project=([x,y,z])=>{let v=z*A+x*B,d=v*C+y*D,k=1/(1-.24*d);return [W/2+(x*A-z*B)*R*k,H/2+(y*C-v*D)*R*k,d]}
+ c.fillStyle='#e7eaff'
+ for(let p of this.dots){let [x,y,z]=project(p);let s=(.55+p[3]**5*1.35)*Math.sqrt(this.zoom);c.globalAlpha=(.17+p[3]*.56)*(.69+.31*z);c.fillRect(x,y,s,s)}
+ c.globalAlpha=1
+ let nodes=this.nodes.map(({m,p,col})=>{let [x,y,z]=project(p);return {m,x,y,z,col}})
+ c.strokeStyle='#b1ceff36';c.lineWidth=.65;c.beginPath()
+ for(let [i,j] of this.edges){c.moveTo(nodes[i].x,nodes[i].y);c.lineTo(nodes[j].x,nodes[j].y)}c.stroke()
+ let boxes=[];c.font='11px ui-monospace,monospace'
+ nodes.sort((a,b)=>a.z-b.z)
+ for(let {x,y,z,col} of nodes){
+ let r=nodes.length>100?9:48+z*9
+ let g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,col+'a0');g.addColorStop(.23,col+'45');g.addColorStop(1,col+'00');c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2)
+ c.fillStyle=col;c.beginPath();c.arc(x,y,2.4+z,0,7);c.fill()
+ if(nodes.length<140){c.strokeStyle=col;c.beginPath();c.arc(x,y,5.5,0,7);c.stroke()}
+ }
+ for(let p of [...nodes].reverse()){
+ if(boxes.length>=(W<600?6:13))break
+ let {x,y,m,col}=p;if(x<0||x>W||y<5||y>H-5)continue
+ let label=m.title.slice(0,W<600?13:22),w=c.measureText(label).width+13
+ let left=Math.max(4,Math.min(W-w-4,x<W/2?x-30-w:x+30)),top=y+(y<H/2?-31:31)
+ if(top<14||top>H-14||boxes.some(([l,r,t])=>left<r+5&&left+w>l-5&&Math.abs(top-t)<27))continue
+ p.box=[left,left+w,top];boxes.push(p.box)
+ c.strokeStyle=col+'a0';c.beginPath();c.moveTo(x,y);c.lineTo(x+(x<W/2?-14:14),top);c.lineTo(left+w/2,top);c.stroke()
+ c.fillStyle='#050609e8';c.fillRect(left,top-10,w,20);c.fillStyle='#f6f6f8';c.fillText(label,left+6,top+4);c.fillStyle=col;c.fillRect(left,top+9,w,1)
+ }
+ this.hits=nodes
+ }
+}
 const db=new Promise((resolve,reject)=>{
  let req=indexedDB.open('mnemos-web',1)
  req.onupgradeneeded=()=>req.result.createObjectStore('memory',{keyPath:'id'})
@@ -62,9 +161,11 @@ async function save(rows){
 async function loadMemories(){
  state.memories=(await run(s=>s.getAll())).sort((a,b)=>b.created_at.localeCompare(a.created_at))
  let n=state.memories.length
- $('#memory-count').textContent=n
- $('#graph-label').textContent=n?n+' записей':'ДЕМО · 0 записей'
- $('#intro').textContent=n?'Выбери точку, чтобы прочитать запись.':'Это пример карты. Нажми на точку, чтобы добавить первую запись, или выбери «Импорт истории».'
+ $('#graph-label').textContent=n?'Записей · '+n:'Демо · 12 узлов'
+ $('#intro').textContent=n?'Нажми на точку, чтобы открыть запись. На карте до 1200 записей, в библиотеке — все.':'Демо-карта. Нажми «Импорт», чтобы увидеть свои записи.'
+ let counts=new Map()
+ for(let m of n?state.memories:demo)counts.set(m.source,(counts.get(m.source)||0)+1)
+ $('#legend').innerHTML=Array.from(counts).slice(0,6).map(([k,v],i)=>'<div><i style="background:'+colors[i]+'"></i>'+esc(k)+' · '+v+'</div>').join('')
  state.graph.setData(state.memories)
  render()
 }
@@ -111,18 +212,18 @@ $('#backup').onclick=()=>{
  a.download='mnemos.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(state.memories)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
 function extract(obj){
- let list=Array.isArray(obj)?obj:obj?.conversations||obj?.memories||obj?.chats
+ let list=Array.isArray(obj)?obj:obj?.conversations||obj?.memories||obj?.chats||obj?.saved_memories||[obj]
  if(!Array.isArray(list))throw Error('Нужен массив бесед')
  let rows=[]
  for(let c of list){
- if(!c||typeof c!=='object')continue
+ if(typeof c==='string')c={content:c};if(!c||typeof c!=='object')continue
  let raw=c.messages||c.chat_messages
  if(c.mapping){
  let nodes=[],id=c.current_node,seen=new Set()
  while(id&&c.mapping[id]&&!seen.has(id)){seen.add(id);nodes.push(c.mapping[id]);id=c.mapping[id].parent}
  raw=(nodes.length?nodes.reverse():Object.values(c.mapping)).map(n=>n?.message)
  }
- let body=typeof c.content==='string'?c.content:''
+ let body=[c.content,c.memory,c.text,c.value].find(v=>typeof v==='string')||''
  if(Array.isArray(raw))body=raw.map(m=>{
  let role=m?.author?.role||m?.sender||m?.role
  if(!['user','assistant','human','model'].includes(role))return ''
@@ -130,19 +231,36 @@ function extract(obj){
  let t=Array.isArray(p)?p.map(x=>typeof x==='string'?x:x?.text||'').join(' '):p
  return typeof t==='string'&&t.trim()?role+' · '+t:''
  }).filter(Boolean).join('\n\n')
- if(body.trim())rows.push(record(String(c.title||c.name||'Разговор'),body,$('#import-source').value))
+ if(body.trim())rows.push(record(String(c.title||c.name||body.slice(0,55)).slice(0,180),body.trim(),['ChatGPT','Claude','Gemini','manual','AI Council','MNEMOS'].includes(c.source)?c.source:$('#import-source').value))
  }
  return rows
 }
-$('#import-button').onclick=async()=>{
- let f=$('#import-file').files[0]
- if(!f||f.size>18*1024*1024)return toast('Выбери JSON до 18 МБ')
+let pending=[],version=0
+function clearPreview(){version++;pending=[];$('#import-button').hidden=true;$('#import-result').textContent=''}
+$('#import-file').onchange=()=>{clearPreview();$('#paste').value=''}
+$('#paste').oninput=()=>{clearPreview();$('#import-file').value=''}
+$('#import-source').onchange=clearPreview
+$('#preview').onclick=async()=>{
+ clearPreview();let token=version
  try{
- let rows=extract(JSON.parse(await f.text()))
- if(!rows.length)return toast('Совместимых записей нет')
- if(!confirm('Добавить записей в браузер: '+rows.length+'? Повторный импорт создаст копии.'))return
- await save(rows);$('#import-result').textContent='Добавлено · '+rows.length
- }catch(e){toast(e.message)}
+ let f=$('#import-file').files[0]
+ if(f?.size>50*1024*1024)throw Error('Файл больше 50 МБ')
+ let text=(f?await f.text():$('#paste').value).trim()
+ if(token!==version)return
+ if(!text)throw Error('Вставь текст или выбери файл')
+ let raw=/[.]json$/i.test(f?.name||'')||/^[{\[]/.test(text)?JSON.parse(text):text.split(/\r?\n/).map(x=>x.replace(/^[-•]\s*/,'').trim()).filter(Boolean)
+ let rows=extract(raw),seen=new Set(state.memories.map(m=>m.content.trim()))
+ if(!rows.length)throw Error('Нет подходящих записей. Вставь обычный текст.')
+ pending=rows.filter(m=>{if(seen.has(m.content))return false;seen.add(m.content);return true})
+ $('#import-result').textContent='Новых записей · '+pending.length+'   Дублей · '+(rows.length-pending.length)+'\n'+pending.slice(0,8).map(m=>'• '+m.title.slice(0,70)).join('\n')
+ $('#import-button').hidden=!pending.length
+ }catch(e){$('#import-result').textContent=e instanceof SyntaxError?'Не удалось прочитать JSON':e.message}
+}
+$('#import-button').onclick=async()=>{
+ if(!pending.length)return
+ $('#import-button').disabled=true
+ try{await save(pending);clearPreview();$('#paste').value='';$('#import-file').value='';go('universe')}
+ finally{$('#import-button').disabled=false}
 }
 let council=false
 const urls={ChatGPT:'https://chatgpt.com/',Claude:'https://claude.ai/',Gemini:'https://gemini.google.com/'}
@@ -170,6 +288,15 @@ $('#saveAnswers').onclick=async()=>{
  for(let n in urls)if(!$("#"+n).hidden)$("#"+n+" textarea").value=""
 }
 state.graph=new MemoryGraph($('#galaxy'))
+$('#bring').onclick=()=>go('import')
+$('#plus').onclick=()=>state.graph.scale(1.25)
+$('#minus').onclick=()=>state.graph.scale(.8)
+$('#pause').onclick=e=>{let g=state.graph;g.paused=!g.paused;e.target.textContent=g.paused?'Вращать':'Пауза'}
+$('#reset').onclick=()=>state.graph.reset()
+document.querySelectorAll('.mode').forEach((b,i)=>b.onclick=()=>{
+ document.querySelector('.mode.active').classList.remove('active');b.classList.add('active')
+ let g=state.graph;g.mode=i;g.reset();g.setData(state.memories)
+})
 new ResizeObserver(()=>{if($('#galaxy').clientWidth){state.graph.resize();state.graph.setData(state.memories)}}).observe($('#galaxy'))
 loadMemories()
 </script></body></html>
