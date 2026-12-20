@@ -43,19 +43,20 @@ main{padding:20px 24px}header{margin:0 0 20px;border:none;padding:0}header h1{fo
 #dropzone .guide button{margin:6px 0 12px}
 @media(max-width:650px){#ask-open{width:100%;font-size:14px;margin-top:5px}#page-universe.show{min-height:440px}#brain-panel:not([hidden]){position:fixed;bottom:0;left:0;height:var(--panel-h,75dvh);top:var(--panel-y,auto);width:100%;padding-bottom:env(safe-area-inset-bottom);border-radius:16px 16px 0 0}#dropzone{margin-top:0;padding:12px}#dropzone h3{margin:5px 0}}
 #feed .sendAI{background:#acffda;color:#10211b;width:100%;margin-top:12px}#feed .notice{font-size:11px}#feed .reply{font:15px/1.55 system-ui}#feed .reply:empty{display:none}#feed .source-line span:last-child{grid-column:2}#feed details .source-line{display:block}#feed details .source-line span{display:block}#feed .pendingAI{color:#acffda}#feed .outline{margin-top:12px}.toast{pointer-events:none}#feed article{padding-bottom:10px}#brain-panel header strong{font-size:13px}
+#settings{padding:9px 12px 0;font-size:12px;border-top:1px solid #293630;display:flex;gap:8px;flex-wrap:wrap;color:#bcffe2}#settings input{accent-color:#7df5c5;vertical-align:middle;margin:0}#sharing{font:11px/1.4 system-ui;color:#b5bfc0}#ask-form{border-top:0}.remembered{margin:9px 0;padding:9px;border:1px solid #2c5d4d;border-radius:9px;color:#b3ffde;font-size:13px}.remembered button{color:#ddd;background:none;border:0;text-decoration:underline}#feed{min-height:0}#ask-form button{font-size:19px}
 </style></head><body>
 <div class="app"><aside class="sidebar"><div class="brand"><div class="brandmark">◈</div><div>MNEMOS<small>AI MEMORY UNIVERSE</small></div></div><div class="nav">
 <button class="navitem active" data-tab="universe"><span>✧</span> Карта памяти</button><button class="navitem" data-tab="chat"><span>◉</span> Чат</button><button class="navitem" data-tab="council"><span>⬡</span> AI Council</button><button class="navitem" data-tab="memories"><span>▦</span> Записи</button><button class="navitem" data-tab="import"><span>↥</span> Импорт</button></div>
 <div class="sidebarbottom">Хранилище браузера<br><small>Без синхронизации устройств</small></div></aside>
-<main><header><div><span class="eyebrow">PERSONAL INTELLIGENCE / WEB 1.4</span><h1 id="page-title">Карта памяти</h1></div><div class="topright"><span class="pulse"></span><span>LOCAL FIRST</span><button class="outline compact" id="new-memory">+ Воспоминание</button></div></header>
+<main><header><div><span class="eyebrow">PERSONAL INTELLIGENCE / WEB 1.5</span><h1 id="page-title">Карта памяти</h1></div><div class="topright"><span class="pulse"></span><span>LOCAL FIRST</span><button class="outline compact" id="new-memory">+ Воспоминание</button></div></header>
 <section class="page show" id="page-universe"><div class="bar"><span id="graph-label">Загрузка…</span><button id="pause">Пауза</button><button id="reset">Сброс</button><button id="bring">↓ Импорт</button></div>
 <div id="stage"><canvas id="galaxy"></canvas><div id="legend"></div></div>
 <div class="bar"><button class="mode active">Мозг</button><button class="mode">Планета</button><button class="mode">Галактика</button><button id="minus">−</button><button id="plus">+</button><button id="ask-open" aria-expanded="false" aria-controls="brain-panel">✧ Спросить ИИ</button></div>
 <p id="intro"></p>
 <section id="brain-panel" hidden aria-label="Вопросы по памяти">
 <header><strong>✧ Воксель · Mistral</strong><button id="wipe">Очистить</button><button id="ask-close" aria-label="Закрыть вопросы">✕</button></header>
-<div id="feed" aria-live="polite"><p>Напиши, например, «Какие у меня проекты?»</p><p>Сначала я найду записи на устройстве. Проверь их и нажми «Спросить Вокселя» для ответа ИИ. Можно выбрать точку на карте или задать вопрос без записей.</p></div>
-<button hidden class="outline" id="pin"></button><form id="ask-form"><textarea rows="2" maxlength="1600" id="ask" aria-label="Вопрос по памяти" placeholder="Спроси о своих записях…"></textarea><button class="primary" aria-label="Задать вопрос">↑</button></form></section></section>
+<div id="feed" aria-live="polite"><p>Напиши, например, «Какие у меня проекты?»</p><p>Расскажи о себе или своих проектах. Я отмечу новые факты на карте. Их можно отменить прямо здесь.</p></div>
+<div id="settings"><label><input type="checkbox" checked id="remember"> Автопамять</label><label><input type="checkbox" id="review"> Проверять перед отправкой</label><div id="sharing">↑ Отправляет в Cloudflare AI сообщение, прошлую реплику и найденные фрагменты.</div></div><button hidden class="outline" id="pin"></button><form id="ask-form"><textarea rows="2" maxlength="1600" id="ask" aria-label="Вопрос по памяти" placeholder="Напиши Вокселю…"></textarea><button class="primary" aria-label="Задать вопрос">↑</button></form></section></section>
 <section class="page" id="page-chat">
 <p>Ручной режим · Скопируй текст, открой выбранный сервис и вставь запрос. Сюда можно вернуть ответ. Перед отправкой проверь личные данные.</p>
 <select id="model"><option>ChatGPT</option><option>Claude</option><option>Gemini</option></select>
@@ -265,7 +266,7 @@ function extract(obj){
  let t=Array.isArray(p)?p.map(x=>typeof x==='string'?x:x?.text||'').join(' '):p
  return typeof t==='string'&&t.trim()?role+' · '+t:''
  }).filter(Boolean).join('\n\n')
- if(body.trim())rows.push(record(String(c.title||c.name||body.slice(0,55)).slice(0,180),body.trim(),['ChatGPT','Claude','Gemini','manual','AI Council','MNEMOS'].includes(c.source)?c.source:$('#import-source').value))
+ if(body.trim())rows.push(record(String(c.title||c.name||body.slice(0,55)).slice(0,180),body.trim(),['ChatGPT','Claude','Gemini','manual','Воксель','AI Council','MNEMOS'].includes(c.source)?c.source:$('#import-source').value))
  }
  return rows
 }
@@ -391,6 +392,43 @@ function clearBrain(){
 }
 $('#wipe').onclick=()=>{clearBrain();$ask.focus()}
 $('#pin').onclick=()=>{pin=null;$('#pin').hidden=true;lit.clear()}
+const remember=$('#remember'),review=$('#review')
+function sharing(){ $('#sharing').textContent=review.checked?'↑ Сначала покажет выбор записей.':'↑ Отправляет в Cloudflare AI сообщение, прошлую реплику и найденные фрагменты.' }
+for(const opt of [remember,review]){
+ try{let stored=localStorage.getItem('mnemos.'+opt.id);if(stored!==null)opt.checked=stored==='1'}catch{}
+ opt.onchange=()=>{sharing();try{localStorage.setItem('mnemos.'+opt.id,opt.checked?'1':'0')}catch{}}
+}
+sharing()
+const keyOf=t=>t.trim().toLowerCase().replace(/ё/g,'е').replace(/[.,!;]+$/,'').replace(/\s+/g,' ')
+async function autoSave(data,q,box,id){
+ if(!remember.checked||!Array.isArray(data)||id!==turnId)return
+ let known=new Set(state.memories.map(m=>keyOf(m.content)))
+ let added=[]
+ for(let t of data.slice(0,3)){
+ if(typeof t!=='string'||t.length<6||t.length>300||!q.includes(t)||known.has(keyOf(t)))continue
+ known.add(keyOf(t));added.push(record(t.slice(0,52),t,'Воксель'))
+ }
+ if(!added.length)return
+ await run(s=>{for(let row of added)s.add(row)})
+ await loadMemories()
+ if(id!==turnId)return
+ for(let row of added){
+ lit.add(row.id)
+ let line=add(box,'div','Запомнил · '+row.content+' ','remembered')
+ let undo=add(line,'button','Отменить')
+ undo.onclick=async()=>{
+ undo.disabled=true
+ try{
+ await run(s=>s.delete(row.id))
+ lit.delete(row.id);previous=previous.filter(r=>r.m.id!==row.id);last=''
+ if(pin?.id===row.id)$('#pin').click()
+ await loadMemories()
+ line.textContent='Убрано из памяти'
+ }catch{undo.disabled=false;toast('Не удалось отменить')}
+ }
+ }
+ previous=[...added.map(m=>({m,excerpt:m.content})),...previous].slice(0,10)
+}
 function reply(q){
  let id=++turnId
  controller?.abort()
@@ -428,7 +466,8 @@ function reply(q){
  send.onclick=async()=>{
  if(id!==turnId||send.disabled)return
  const chosen=selected(), prior=useHistory?.checked?history:''
- const data={q,notes:chosen.map(r=>r.m.title.slice(0,180)+' — '+r.excerpt),last:prior}
+ const data={q,remember:remember.checked,notes:chosen.map(r=>r.m.title.slice(0,180)+' — '+r.excerpt),last:prior}
+ if(!review.checked){sources.hidden=true;privacy.hidden=true;send.hidden=true}
  send.disabled=true;entries.forEach(t=>t.disabled=true);if(useHistory)useHistory.disabled=true
  status.textContent='Воксель думает…';status.classList.add('pendingAI');scroll()
  let ctl=controller=new AbortController(),timer=setTimeout(()=>ctl.abort(),45000)
@@ -440,8 +479,10 @@ function reply(q){
  previous=chosen;last=('Вопрос: '+q.slice(0,350)+'\nОтвет: '+d.answer.slice(0,900))
  status.textContent='Воксель · Mistral · '+chosen.length+' фрагм.'
  answer.textContent=d.answer
- send.remove();privacy.remove()
- let saveBtn=add(box,'button','+ Запомнить ответ','outline')
+ sources.hidden=false;send.remove();privacy.remove()
+ if(data.remember)try{await autoSave(d.memories,q,box,id)}catch{add(box,'p','Не удалось сохранить в этом браузере.')}
+ if(id!==turnId)return
+ let saveBtn=add(box,'button','+ Сохранить ответ вручную','outline')
  saveBtn.onclick=()=>{$('#memory-title').value=q.slice(0,180);$('#memory-content').value=d.answer;$('#memory-dialog').showModal()}
  let refs=add(box,'details','')
  add(refs,'summary','Контекст ответа')
@@ -452,11 +493,12 @@ function reply(q){
  }catch(e){
  if(id!==turnId)return
  status.textContent=e.message==='daily'?'Исчерпан общий лимит 30 запросов на сегодня.':e.message==='slow'?'Подожди три секунды и повтори.':'ИИ не ответил. Проверь соединение и попробуй ещё раз.'
- send.disabled=false;entries.forEach(t=>t.disabled=false);if(useHistory)useHistory.disabled=false;scroll()
+ sources.hidden=false;privacy.hidden=false;send.hidden=false;send.disabled=false;entries.forEach(t=>t.disabled=false);if(useHistory)useHistory.disabled=false;scroll()
  }finally{clearTimeout(timer);status.classList.remove('pendingAI')}
  }
+ if(!review.checked)send.click()
 }
-$('#ask-form').onsubmit=e=>{e.preventDefault();let q=$ask.value.trim();if(!q)return;$ask.value='';reply(q)}
+$('#ask-form').onsubmit=e=>{e.preventDefault();if(feed.querySelector('.pendingAI'))return toast('Дождись ответа Вокселя');let q=$ask.value.trim();if(!q)return;$ask.value='';reply(q)}
 $('#ask-form').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#ask-form').requestSubmit()}})
 function fitPanel(){
  let v=window.visualViewport
